@@ -1,58 +1,284 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Layanan Pesanan Warung Seblak Ngakak
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+**Sistem Layanan Pesanan Warung Seblak Ngakak** adalah sebuah layanan backend berbasis Laravel yang berfungsi sebagai otak dari proses pemesanan di Warung Seblak Ngakak. Sistem ini menyediakan REST API untuk menampilkan daftar menu, menerima pesanan pelanggan, menyimpan pesanan beserta rincian itemnya ke dalam database, serta menerbitkan event ke RabbitMQ agar proses lanjutan seperti pencatatan atau pemrosesan pesanan dapat berjalan secara asinkron. Tujuan utama dibangunnya sistem ini adalah menyediakan satu sumber data pesanan yang terpusat dan dapat dipercaya, sekaligus memisahkan proses pencatatan pesanan (yang harus cepat merespons pelanggan) dari proses-proses lain yang tidak harus selesai saat itu juga. Dengan pemisahan ini, ketika pelanggan mengirim pesanan, API dapat langsung merespons dengan cepat, sementara pengolahan lanjutan dikirim melalui mekanisme event yang andal.
 
-## About Laravel
+## Latar Belakang dan Tujuan
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+Warung Seblak Ngakak menjual menu yang sangat beragam, mulai dari kerupuk, bakso, aneka mi, sayuran, hingga topping pelengkap dengan harga yang bervariasi. Pada pengelolaan manual, pesanan dicatat satu per satu dan harga dihitung dengan tangan, sehingga rawan salah hitung dan sulit dilacak kembali. Karena itu, dikembangkan sistem layanan pesanan ini untuk mengotomatisasi validasi menu, menghitung total harga, menyimpan data transaksi secara rapi, serta menghasilkan catatan peristiwa (event) yang dapat dikonsumsi oleh layanan lain tanpa mengganggu jalannya pemesanan.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+Pengembangan menggunakan **Laravel** karena menyediakan struktur MVC yang jelas, ORM Eloquent untuk mengelola relasi tabel, validasi request yang rapi, serta ekosistem pengujian yang matang. **Docker Sail** dipilih sebagai lingkungan pengembangan agar seluruh anggota kelompok bekerja di lingkungan yang identik tanpa perlu memasang PHP, MySQL, dan RabbitMQ secara manual di komputer masing-masing. **RabbitMQ** digunakan untuk pola komunikasi berbasis event (publish–subscribe), yaitu ketika pesanan berhasil dibuat, sistem menerbitkan event `order.created`. Pendekatan berbasis event dipilih agar pengirim pesanan tidak terikat (decoupled) dengan pihak yang memproses pesanan tersebut; penambahan konsumen baru di masa depan tidak menuntut perubahan pada kode pembuat pesanan.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Arsitektur dan Alur Kerja Sistem
 
-## Learning Laravel
+Secara keseluruhan, alur sistem dapat dibayangkan sebagai sebuah rantai yang menghubungkan klien, API, database, message broker, dan consumer. Berikut penjelasan alurnya secara bertahap:
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+1. **Permintaan dari klien.** Pengguna mengirim permintaan melalui Swagger UI atau alat seperti cURL/Postman ke endpoint REST API. Klien memanggil, misalnya, `POST /api/v1/pesanan` dengan data pelanggan dan daftar item yang dipesan.
+2. **Validasi request.** Controller menerima permintaan dan memvalidasi kelengkapan data (nama pelanggan wajib diisi, daftar item minimal berisi satu item, setiap item harus menyertakan kode menu dan jumlah minimal satu). Bila data tidak valid, API langsung mengembalikan respons galat tanpa menyentuh database.
+3. **Perhitungan dan validasi menu.** Untuk setiap item, sistem mencari menu di database berdasarkan kode menu. Menu yang tidak ditemukan atau berstatus tidak tersedia akan menolak proses pemesanan. Bila valid, sistem menghitung subtotal (jumlah dikali harga satuan) serta menjumlahkan seluruh item menjadi total harga.
+4. **Penyimpanan transaksi.** Seluruh proses penyimpanan dibungkus dalam satu transaksi database. Pesanan utama disimpan pada tabel `orders`, kemudian setiap item disimpan pada tabel `order_items` yang berelasi ke pesanan induk. Transaksi memastikan bahwa pesanan tidak akan tersimpan setengah jadi bila terjadi kegagalan di tengah proses.
+5. **Penerbitan event.** Setelah pesanan dan itemnya berhasil tersimpan, `OrderPublisher` membuat pesan berformat JSON yang memuat nama event, data pesanan, dan waktu kejadian, lalu mempublikasikannya ke exchange RabbitMQ dengan routing key `order.created`.
+6. **Distribusi oleh broker.** Exchange `seblak.events` bertipe `topic` mengarahkan pesan ke queue `seblak.orders` karena routing key-nya cocok. RabbitMQ menyimpan pesan tersebut secara persisten hingga ada konsumen yang mengambilnya.
+7. **Pemrosesan oleh consumer.** Perintah `rabbitmq:consume-orders` menjalankan consumer yang menunggu pesan pada queue. Ketika pesan datang, consumer menampilkan isinya, lalu mengakui pesan tersebut dengan ACK. Bila terjadi kegagalan pemrosesan, pesan ditolak (NACK) agar tidak hilang secara diam-diam.
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+Dengan urutan ini, pengalaman pengguna tetap cepat—karena respons API hanya menunggu hingga penyimpanan selesai—sedangkan proses lanjutan dikerjakan melalui jalur event yang terpisah.
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+## Teknologi yang Digunakan
 
-## Agentic Development
+Sistem ini dibangun di atas beberapa teknologi utama yang saling melengkapi:
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+| Teknologi | Fungsi dalam Sistem |
+|-----------|---------------------|
+| Laravel | Framework utama untuk membangun REST API, routing, validasi, ORM, dan pengujian. |
+| Laravel Sail | Lingkungan pengembangan berbasis Docker agar PHP, MySQL, dan RabbitMQ konsisten di semua anggota tim. |
+| PHP | Bahasa pemrograman tempat seluruh logika aplikasi ditulis. |
+| MySQL | Database relasional tempat tabel `menus`, `orders`, dan `order_items` disimpan. |
+| RabbitMQ | Message broker yang menerima event dari publisher dan mengantarkannya ke consumer. |
+| Swagger (L5-Swagger) | Menyediakan antarmuka dokumentasi API yang interaktif. |
+| Docker Desktop (WSL) | Menjalankan seluruh container layanan (Laravel, MySQL, RabbitMQ). |
 
-```bash
-composer require laravel/boost --dev
+## Struktur Folder dan File Penting
 
-php artisan boost:install
+Berikut bagian-bagian penting dari struktur proyek beserta perannya, disusun sesuai kebutuhan pembaca agar mudah memahami letak logika utama:
+
+```
+layanan-pesanan/
+├── app/
+│   ├── Console/Commands/OrderConsumer.php      # Perintah artisan consumer RabbitMQ
+│   ├── Events/OrderCreated.php                 # Representasi event order.created
+│   ├── Http/Controllers/Api/
+│   │   ├── MenuController.php                  # API menu versi lama
+│   │   ├── OrderController.php                 # API pesanan versi lama
+│   │   └── V1/
+│   │       ├── MenuController.php              # API menu versi 1
+│   │       └── PesananController.php           # API pesanan versi 1 (create, list, detail, ubah status)
+│   ├── Models/
+│   │   ├── Menu.php                            # Model menu
+│   │   ├── Order.php                           # Model pesanan induk
+│   │   └── OrderItem.php                       # Model rincian item pesanan
+│   ├── OpenApi/
+│   │   ├── OpenApiSpec.php                     # Metadata dokumentasi OpenAPI
+│   │   └── PesananApi.php                      # Anotasi endpoint untuk Swagger
+│   └── Services/OrderPublisher.php             # Pengirim event ke RabbitMQ
+├── config/rabbitmq.php                         # Konfigurasi koneksi RabbitMQ
+├── database/
+│   ├── migrations/                             # Definisi skema tabel
+│   └── seeders/MenuSeeder.php                  # Data awal menu warung
+├── routes/
+│   ├── api.php                                 # Definisi seluruh route API
+│   └── openapi.yaml                            # Spesifikasi OpenAPI (design-first)
+├── tests/Feature/PesananApiTest.php            # Pengujian fitur pembuatan pesanan
+├── compose.yaml                                # Definisi layanan Docker Sail
+└── README.md                                   # Dokumentasi proyek (berkas ini)
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+## Dokumentasi Endpoint API
 
-## Contributing
+Seluruh endpoint tersedia di bawah prefiks `/api/v1`. Tabel berikut merangkum endpoint yang benar-benar terdaftar pada `routes/api.php` beserta fungsi dan contoh pemakaiannya.
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+| Method | Endpoint | Fungsi |
+|--------|----------|--------|
+| GET | `/api/v1/menu` | Menampilkan seluruh daftar menu yang tersedia |
+| POST | `/api/v1/pesanan` | Membuat pesanan baru |
+| GET | `/api/v1/pesanan` | Menampilkan semua pesanan |
+| GET | `/api/v1/pesanan/{nomor}` | Menampilkan detail satu pesanan |
+| POST | `/api/v1/pesanan/{nomor}/perubahan-status` | Mengubah status pesanan |
 
-## Code of Conduct
+**1. Menampilkan daftar menu** — `GET /api/v1/menu`
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Tidak memerlukan parameter. Contoh respons:
 
-## Security Vulnerabilities
+```json
+{
+  "data": [
+    {
+      "kode": "MIN001",
+      "nama_menu": "Air Mineral",
+      "kategori": "minuman",
+      "harga": "3000.00",
+      "satuan": "botol",
+      "tersedia": true
+    }
+  ]
+}
+```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+**2. Membuat pesanan** — `POST /api/v1/pesanan`
 
-## License
+Request body wajib memuat `nama_pelanggan` (wajib, maksimal 255 karakter), `items` (wajib, minimal satu item), serta opsional `metode_pembayaran`. Setiap item memerlukan `kode_menu` (wajib, harus ada di tabel menu) dan `jumlah` (wajib, bilangan bulat minimal 1). Contoh request:
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+```json
+{
+  "nama_pelanggan": "Nadya",
+  "metode_pembayaran": "QRIS",
+  "items": [
+    { "kode_menu": "MIN001", "jumlah": 2 }
+  ]
+}
+```
+
+Contoh respons berhasil (HTTP 201):
+
+```json
+{
+  "message": "Pesanan berhasil dibuat.",
+  "data": {
+    "id": 17,
+    "nama_pelanggan": "Nadya",
+    "nama_menu": "Air Mineral",
+    "jumlah": 2,
+    "harga": "6000.00",
+    "total_harga": "6000.00",
+    "metode_pembayaran": "QRIS",
+    "status": "diterima",
+    "items": [
+      {
+        "id": 1,
+        "menu_id": 1,
+        "nama_menu": "Air Mineral",
+        "jumlah": 2,
+        "harga_satuan": "3000.00",
+        "subtotal": "6000.00"
+      }
+    ]
+  }
+}
+```
+
+Bila data tidak valid, API mengembalikan HTTP 422 dengan daftar kesalahan validasi. Menu yang tidak ditemukan atau sedang tidak tersedia akan menolak pemesanan dengan pesan yang sesuai.
+
+**3. Menampilkan semua pesanan** — `GET /api/v1/pesanan`
+
+Mengembalikan seluruh pesanan beserta itemnya, diurutkan dari yang terbaru. Contoh respons:
+
+```json
+{
+  "data": [
+    {
+      "id": 17,
+      "nama_pelanggan": "Nadya",
+      "status": "diterima",
+      "items": []
+    }
+  ]
+}
+```
+
+**4. Menampilkan detail pesanan** — `GET /api/v1/pesanan/{nomor}`
+
+Membutuhkan parameter path `nomor` berupa ID pesanan. Bila pesanan tidak ditemukan, API mengembalikan HTTP 404 dengan pesan `Pesanan tidak ditemukan.`
+
+**5. Mengubah status pesanan** — `POST /api/v1/pesanan/{nomor}/perubahan-status`
+
+Request body memuat `status` dengan nilai salah satu dari `dimasak`, `siap`, `selesai`, atau `dibatalkan`. Perubahan status mengikuti alur yang disepakati: `diterima` dapat berubah menjadi `dimasak` atau `dibatalkan`; `dimasak` menjadi `siap`; dan `siap` menjadi `selesai`. Bila perpindahan status tidak sesuai alur, API mengembalikan HTTP 409 beserta keterangan status saat ini dan status yang diminta.
+
+## Proses Pembuatan Pesanan Secara Rinci
+
+Pembuatan pesanan merupakan inti dari sistem ini dan menjalankan beberapa langkah yang saling bergantung. Pertama, controller `PesananController::store` memvalidasi isi request melalui mekanisme validasi Laravel. Jika lolos, seluruh proses penyimpanan dijalankan di dalam `DB::transaction`, sehingga perubahan bersifat atomik. Di dalam transaksi tersebut, setiap item dipetakan ke menu pada tabel `menus` berdasarkan `kode` dan status ketersediaan. Menu yang tidak valid langsung menstrukturkan galat validasi. Untuk setiap item yang valid, sistem menghitung `subtotal` dari jumlah dikalikan harga satuan dan mengakumulasikannya ke `total_harga`.
+
+Selanjutnya, `Order::create` menyimpan pesanan induk dengan kolom seperti `nama_pelanggan`, gabungan nama menu, jumlah total, harga, `total_harga`, metode pembayaran, dan status awal `diterima`. Setelah pesanan induk tersimpan, setiap item disimpan melalui relasi `items()` ke tabel `order_items`. Baru setelah transaksi selesai dan data tersimpan, `OrderPublisher::publish` dipanggil dengan membawa objek `OrderCreated` yang berisi data pesanan. Dengan urutan ini, event hanya diterbitkan untuk pesanan yang benar-benar sudah tersimpan di database.
+
+## Konfigurasi RabbitMQ
+
+Semua pengaturan koneksi RabbitMQ diambil dari berkas `config/rabbitmq.php` yang membaca nilai dari environment. Host default diarahkan ke nama service Docker `rabbitmq`, dengan port `5672`, dan kredensial disimpan pada berkas `.env` yang **tidak dicantumkan** dalam dokumentasi ini karena bersifat rahasia. Komponen RabbitMQ yang digunakan pada proyek ini saling terhubung sebagai berikut:
+
+| Komponen | Nilai |
+|----------|-------|
+| Exchange | `seblak.events` (tipe `topic`, durable) |
+| Queue | `seblak.orders` (durable) |
+| Routing key | `order.created` |
+| Publisher | `App\Services\OrderPublisher` |
+| Consumer | Perintah artisan `rabbitmq:consume-orders` |
+
+Publisher mendeklarasikan exchange secara idempoten (aman dipanggil berulang), mengaktifkan **publisher confirms** agar aplikasi dapat mengetahui apakah broker benar-benar menerima pesan, lalu mempublikasikan pesan yang bersifat `persistent`. Consumer mendeklarasikan queue dan binding yang sama, menerapkan Quality of Service (QoS) satu pesan sekaligus, dan mengakui setiap pesan dengan ACK setelah berhasil diproses. Bila pemrosesan gagal, pesan ditolak dengan NACK dan kegagalannya dicatat pada log agar tidak hilang tanpa jejak.
+
+Pesan yang dipublikasikan mengikuti format event yang tetap:
+
+```json
+{
+  "event": "order.created",
+  "data": { },
+  "occurred_at": "2026-10-21T02:24:00.081070Z"
+}
+```
+
+## Instalasi dan Menjalankan Proyek
+
+Untuk menjalankan proyek dari awal, pastikan **Docker Desktop** dan **WSL** sudah terpasang di komputer. Langkah-langkahnya adalah sebagai berikut:
+
+```bash
+# 1. Masuk ke folder proyek
+cd ~/layanan-pesanan
+
+# 2. Siapkan berkas environment
+cp .env.example .env
+
+# 3. Jalankan seluruh container (Laravel, MySQL, RabbitMQ)
+./vendor/bin/sail up -d
+
+# 4. Jalankan migrasi database dan seeder menu
+./vendor/bin/sail artisan migrate --seed
+```
+
+Setelah container berjalan, consumer RabbitMQ dijalankan pada terminal terpisah agar dapat terus menunggu pesan tanpa menghentikan proses lain:
+
+```bash
+./vendor/bin/sail artisan rabbitmq:consume-orders
+```
+
+Consumer akan menampilkan pesan bahwa sistem sedang menunggu pesanan, dan akan menampilkan isi pesan setiap kali ada event `order.created` yang masuk.
+
+## Cara Mengakses Aplikasi
+
+Setelah container berjalan, beberapa antarmuka berikut dapat dibuka melalui peramban:
+
+| Layanan | Alamat | Keterangan |
+|---------|--------|-----------|
+| Swagger UI | http://localhost:8082/api/documentation | Dokumentasi API interaktif |
+| RabbitMQ Management | http://localhost:15672 | Pemantauan exchange, queue, dan pesan |
+| REST API | http://localhost:8082/api/v1/... | Endpoint utama layanan |
+
+Kredensial RabbitMQ Management tidak dicantumkan pada dokumentasi ini karena bersifat rahasia.
+
+## Panduan Pengujian melalui Swagger
+
+Untuk membuktikan bahwa pesanan benar-benar diproses dari ujung ke ujung, ikuti langkah berikut:
+
+1. Pastikan consumer sudah berjalan pada terminal terpisah dengan perintah `./vendor/bin/sail artisan rabbitmq:consume-orders`.
+2. Buka Swagger UI di http://localhost:8082/api/documentation.
+3. Pilih endpoint `POST /api/v1/pesanan`, lalu tekan **Try it out**.
+4. Isi request body menggunakan data menu yang benar-benar tersedia, misalnya:
+
+```json
+{
+  "nama_pelanggan": "Nadya",
+  "metode_pembayaran": "QRIS",
+  "items": [
+    { "kode_menu": "MIN001", "jumlah": 2 }
+  ]
+}
+```
+
+5. Tekan **Execute** dan periksa bahwa API mengembalikan HTTP 201 beserta data pesanan.
+6. Beralih ke terminal consumer, dan pastikan isi pesanan muncul pada layar. Kemunculan pesan ini menandakan bahwa event `order.created` berhasil melewati exchange, queue, hingga diterima consumer.
+
+Bila pesan tidak muncul, pastikan hanya ada **satu** consumer yang berjalan agar pesan tidak terbagi ke beberapa consumer secara acak. Untuk menghentikan consumer dengan bersih, gunakan:
+
+```bash
+./vendor/bin/sail exec laravel.test pkill -f rabbitmq:consume-orders
+```
+
+## Pengujian Otomatis
+
+Proyek menyediakan pengujian otomatis berbasis PHPUnit. Pengujian fitur pada `tests/Feature/PesananApiTest.php` memeriksa dua skenario: pembuatan pesanan yang valid harus menghasilkan HTTP 201 dan menyimpan data pada tabel `orders` serta `order_items`, sedangkan pembuatan pesanan tanpa nama pelanggan harus menghasilkan HTTP 422 beserta galat validasi pada field `nama_pelanggan`. Pada pengujian ini, `OrderPublisher` digantikan oleh objek tiruan (mock) sehingga pengujian tidak bergantung pada RabbitMQ.
+
+Perintah untuk menjalankan seluruh pengujian:
+
+```bash
+./vendor/bin/sail artisan test
+```
+
+Perlu dipahami bahwa pengujian fitur di atas **berbeda** dengan pengujian integrasi RabbitMQ. Pengujian fitur memverifikasi logika API dan penyimpanan database tanpa broker, sedangkan verifikasi jalur event secara nyata dilakukan melalui pengujian manual seperti dijelaskan pada bagian panduan Swagger, yaitu dengan mengamati pesan yang diterima consumer.
+
+## Penutup
+
+Sistem Layanan Pesanan Warung Seblak Ngakak menyatukan proses pemesanan yang cepat dengan pemrosesan lanjutan yang andal melalui pola komunikasi berbasis event. API menyediakan satu jalur masuk yang tervalidasi untuk setiap pesanan, database menyimpannya secara transaksional dan konsisten, sementara RabbitMQ memastikan peristiwa pesanan dapat dikonsumsi oleh layanan lain tanpa membebani proses pemesanan itu sendiri. Dengan lingkungan pengembangan berbasis Docker Sail, dokumentasi API yang interaktif, serta pengujian otomatis yang tersedia, proyek ini menjadi fondasi yang rapi untuk pengembangan layanan pesanan maupun perluasan integrasi ke sistem lain di masa mendatang.
