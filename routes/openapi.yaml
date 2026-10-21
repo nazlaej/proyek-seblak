@@ -47,9 +47,29 @@ paths:
                     satuan: "item"
                     tersedia: true
         '500':
-          description: Terjadi kesalahan pada server.
+          $ref: '#/components/responses/ServerError'
 
   /api/v1/pesanan:
+    get:
+      summary: Menampilkan semua pesanan
+      description: Mengambil seluruh pesanan yang pernah dibuat, diurutkan dari yang terbaru.
+      operationId: daftarPesanan
+      tags:
+        - Pesanan
+      responses:
+        '200':
+          description: Daftar pesanan berhasil ditampilkan.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+        '500':
+          $ref: '#/components/responses/ServerError'
     post:
       summary: Membuat pesanan baru
       description: Menyimpan pesanan beserta detailnya ke database dan menerbitkan event order.created ke RabbitMQ.
@@ -108,16 +128,159 @@ paths:
                       harga_satuan: 3000
                       subtotal: 6000
         '422':
-          description: Validasi data gagal.
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/pesanan/{nomor}:
+    get:
+      summary: Menampilkan detail pesanan
+      description: Mengambil satu pesanan lengkap dengan detail item-nya berdasarkan ID.
+      operationId: detailPesanan
+      tags:
+        - Pesanan
+      parameters:
+        - name: nomor
+          in: path
+          required: true
+          description: ID pesanan
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Detail pesanan berhasil ditampilkan.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ValidationError'
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
-          description: Terjadi kesalahan pada server.
+          $ref: '#/components/responses/ServerError'
+
+  /api/v1/pesanan/{nomor}/perubahan-status:
+    post:
+      summary: Mengubah status pesanan
+      description: Mengubah status pesanan sesuai alur yang diizinkan (diterima, dimasak, siap, selesai).
+      operationId: ubahStatusPesanan
+      tags:
+        - Pesanan
+      parameters:
+        - name: nomor
+          in: path
+          required: true
+          description: ID pesanan
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - dimasak
+                    - siap
+                    - selesai
+                    - dibatalkan
+                  example: dimasak
+      responses:
+        '200':
+          description: Status pesanan berhasil diperbarui.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Status pesanan berhasil diperbarui.
+                  data:
+                    $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
 
 components:
+  responses:
+    NotFound:
+      description: Pesanan tidak ditemukan.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: "https://example.com/probs/not-found"
+            title: "Pesanan tidak ditemukan"
+            status: 404
+            detail: "Pesanan dengan nomor tersebut tidak ada."
+            instance: "/api/v1/pesanan/999"
+    Conflict:
+      description: Perubahan status tidak diperbolehkan.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: "https://example.com/probs/conflict"
+            title: "Perubahan status tidak diperbolehkan"
+            status: 409
+            detail: "Status tidak dapat diubah dari kondisi saat ini."
+            instance: "/api/v1/pesanan/17/perubahan-status"
+    ValidationError:
+      description: Data yang dikirim tidak valid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: "https://example.com/probs/validation-error"
+            title: "Data tidak valid"
+            status: 422
+            detail: "Nama pelanggan wajib diisi."
+            instance: "/api/v1/pesanan"
+    ServerError:
+      description: Terjadi kesalahan pada server.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+
   schemas:
+    ProblemDetails:
+      type: object
+      description: Format galat standar RFC 7807 (Problem Details).
+      properties:
+        type:
+          type: string
+          format: uri
+          example: "https://example.com/probs/not-found"
+        title:
+          type: string
+          example: "Pesanan tidak ditemukan"
+        status:
+          type: integer
+          example: 404
+        detail:
+          type: string
+          example: "Pesanan dengan nomor tersebut tidak ada."
+        instance:
+          type: string
+          example: "/api/v1/pesanan/999"
+
     Menu:
       type: object
       properties:
@@ -244,16 +407,3 @@ components:
         updated_at:
           type: string
           format: date-time
-
-    ValidationError:
-      type: object
-      properties:
-        message:
-          type: string
-          example: The given data was invalid.
-        errors:
-          type: object
-          additionalProperties:
-            type: array
-            items:
-              type: string
