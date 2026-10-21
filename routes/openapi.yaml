@@ -1,0 +1,255 @@
+openapi: 3.0.3
+
+info:
+  title: API Layanan Pesanan Warung Seblak Ngakak
+  description: API untuk melihat menu, membuat pesanan, menyimpan data ke database, dan menerbitkan event pesanan melalui RabbitMQ.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8082
+    description: Server lokal
+
+tags:
+  - name: Menu
+    description: Informasi menu yang tersedia
+  - name: Pesanan
+    description: Pengelolaan pesanan pelanggan
+
+paths:
+  /api/v1/menu:
+    get:
+      summary: Menampilkan daftar menu
+      operationId: getMenu
+      tags:
+        - Menu
+      responses:
+        '200':
+          description: Daftar menu berhasil ditampilkan.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Menu'
+              example:
+                data:
+                  - kode: "M001"
+                    nama_menu: "Air Mineral"
+                    kategori: "Minuman"
+                    harga: 3000
+                    satuan: "item"
+                    tersedia: true
+        '500':
+          description: Terjadi kesalahan pada server.
+
+  /api/v1/pesanan:
+    post:
+      summary: Membuat pesanan baru
+      description: Menyimpan pesanan beserta detailnya ke database dan menerbitkan event order.created ke RabbitMQ.
+      operationId: createOrder
+      tags:
+        - Pesanan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+            example:
+              nama_pelanggan: "Nadya"
+              metode_pembayaran: "QRIS"
+              items:
+                - kode_menu: "M001"
+                  jumlah: 2
+      responses:
+        '201':
+          description: Pesanan berhasil dibuat.
+          headers:
+            Location:
+              description: Lokasi resource pesanan yang baru dibuat.
+              schema:
+                type: string
+                example: http://localhost:8082/api/v1/pesanan/17
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - data
+                properties:
+                  message:
+                    type: string
+                    example: Pesanan berhasil dibuat.
+                  data:
+                    $ref: '#/components/schemas/Order'
+              example:
+                message: Pesanan berhasil dibuat.
+                data:
+                  id: 17
+                  nama_pelanggan: "Nadya"
+                  nama_menu: "Air Mineral"
+                  jumlah: 2
+                  harga: 6000
+                  total_harga: 6000
+                  metode_pembayaran: "QRIS"
+                  status: "diterima"
+                  items:
+                    - menu_id: 1
+                      nama_menu: "Air Mineral"
+                      jumlah: 2
+                      harga_satuan: 3000
+                      subtotal: 6000
+        '422':
+          description: Validasi data gagal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+        '500':
+          description: Terjadi kesalahan pada server.
+
+components:
+  schemas:
+    Menu:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        kode:
+          type: string
+          example: "M001"
+        nama_menu:
+          type: string
+          example: "Air Mineral"
+        kategori:
+          type: string
+          example: "Minuman"
+        harga:
+          type: number
+          example: 3000
+        satuan:
+          type: string
+          example: "item"
+        tersedia:
+          type: boolean
+          example: true
+
+    CreateOrderRequest:
+      type: object
+      required:
+        - nama_pelanggan
+        - items
+      properties:
+        nama_pelanggan:
+          type: string
+          maxLength: 255
+          example: "Nadya"
+        metode_pembayaran:
+          type: string
+          nullable: true
+          maxLength: 50
+          example: "QRIS"
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/OrderItemRequest'
+
+    OrderItemRequest:
+      type: object
+      required:
+        - kode_menu
+        - jumlah
+      properties:
+        kode_menu:
+          type: string
+          example: "M001"
+        jumlah:
+          type: integer
+          minimum: 1
+          example: 2
+
+    Order:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 17
+        nama_pelanggan:
+          type: string
+          example: "Nadya"
+        nama_menu:
+          type: string
+          example: "Air Mineral"
+        jumlah:
+          type: integer
+          example: 2
+        harga:
+          type: number
+          example: 6000
+        total_harga:
+          type: number
+          example: 6000
+        metode_pembayaran:
+          type: string
+          nullable: true
+          example: "QRIS"
+        status:
+          type: string
+          example: "diterima"
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    OrderItem:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        menu_id:
+          type: integer
+          example: 1
+        nama_menu:
+          type: string
+          example: "Air Mineral"
+        jumlah:
+          type: integer
+          example: 2
+        harga_satuan:
+          type: number
+          example: 3000
+        subtotal:
+          type: number
+          example: 6000
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ValidationError:
+      type: object
+      properties:
+        message:
+          type: string
+          example: The given data was invalid.
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
