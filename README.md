@@ -2,6 +2,26 @@
 
 **Sistem Layanan Pesanan Warung Seblak Ngakak** adalah sebuah layanan backend berbasis Laravel yang berfungsi sebagai otak dari proses pemesanan di Warung Seblak Ngakak. Sistem ini menyediakan REST API untuk menampilkan daftar menu, menerima pesanan pelanggan, menyimpan pesanan beserta rincian itemnya ke dalam database, serta menerbitkan event ke RabbitMQ agar proses lanjutan seperti pencatatan atau pemrosesan pesanan dapat berjalan secara asinkron. Tujuan utama dibangunnya sistem ini adalah menyediakan satu sumber data pesanan yang terpusat dan dapat dipercaya, sekaligus memisahkan proses pencatatan pesanan (yang harus cepat merespons pelanggan) dari proses-proses lain yang tidak harus selesai saat itu juga. Dengan pemisahan ini, ketika pelanggan mengirim pesanan, API dapat langsung merespons dengan cepat, sementara pengolahan lanjutan dikirim melalui mekanisme event yang andal.
 
+## Anggota Kelompok dan Pembagian Tugas
+
+| Nama | NIM | Tanggung Jawab |
+|------|-----|----------------|
+| Diva Anastasya | 1224026 | Analisis proses bisnis & dokumen analisis |
+| Dira Andrianti Rahmah | 1224006 | Layanan Pesanan (API, stok, publisher RabbitMQ) |
+| Nur Alifah Anggraeni | 1224021 | Layanan Dapur (consumer, antrian masak) |
+| Nadjlah Cahya Nerik Fadilah | 3224001 | Layanan Pembukuan, kontrak event, dashboard |
+
+## Arsitektur Layanan
+
+Proyek ini terdiri atas tiga layanan independen yang terhubung melalui REST (sinkron) dan RabbitMQ (asinkron):
+
+| Layanan | Folder | Peran |
+|---------|--------|-------|
+| Layanan Pesanan (Kasir) | `layanan-pesanan` | REST API, mengelola menu **dan stok**, menerbitkan event `order.created` |
+| Layanan Dapur | `layanan-dapur` | Consumer, menyimpan antrian masak |
+| Layanan Pembukuan | `layanan-pembukuan` | Consumer, mencatat jurnal penjualan |
+
+
 ## Latar Belakang dan Tujuan
 
 Warung Seblak Ngakak menjual menu yang sangat beragam, mulai dari kerupuk, bakso, aneka mi, sayuran, hingga topping pelengkap dengan harga yang bervariasi. Pada pengelolaan manual, pesanan dicatat satu per satu dan harga dihitung dengan tangan, sehingga rawan salah hitung dan sulit dilacak kembali. Karena itu, dikembangkan sistem layanan pesanan ini untuk mengotomatisasi validasi menu, menghitung total harga, menyimpan data transaksi secara rapi, serta menghasilkan catatan peristiwa (event) yang dapat dikonsumsi oleh layanan lain tanpa mengganggu jalannya pemesanan.
@@ -184,22 +204,82 @@ Semua pengaturan koneksi RabbitMQ diambil dari berkas `config/rabbitmq.php` yang
 | Komponen | Nilai |
 |----------|-------|
 | Exchange | `seblak.events` (tipe `topic`, durable) |
-| Queue | `seblak.orders` (durable) |
 | Routing key | `order.created` |
+| Queue Kasir | `seblak.orders` (durable) |
+| Queue Dapur | `dapur.orders` (durable, milik layanan Dapur) |
+| Queue Pembukuan | `pembukuan.orders` (durable, milik layanan Pembukuan) |
+| Dead letter | `seblak.dlx` + `pembukuan.orders.dlq` |
 | Publisher | `App\Services\OrderPublisher` |
-| Consumer | Perintah artisan `rabbitmq:consume-orders` |
+
+Setiap layanan memiliki **queue sendiri** yang terikat pada exchange yang sama (pola *publish–subscribe*). Dengan begitu, satu pesanan dapat diproses oleh Kasir, Dapur, dan Pembukuan sekaligus tanpa saling berebut pesan.
 
 Publisher mendeklarasikan exchange secara idempoten (aman dipanggil berulang), mengaktifkan **publisher confirms** agar aplikasi dapat mengetahui apakah broker benar-benar menerima pesan, lalu mempublikasikan pesan yang bersifat `persistent`. Consumer mendeklarasikan queue dan binding yang sama, menerapkan Quality of Service (QoS) satu pesan sekaligus, dan mengakui setiap pesan dengan ACK setelah berhasil diproses. Bila pemrosesan gagal, pesan ditolak dengan NACK dan kegagalannya dicatat pada log agar tidak hilang tanpa jejak.
+
+## Kontrak Event
+
+Jalur asinkron menggunakan satu event yang menghubungkan Layanan Pesanan (penerbit) dengan Layanan Dapur dan Layanan Pembukuan (penerima).
+
+| Atribut | Nilai |
+|---------|-------|
+| Nama event | `order.created` (bentuk lampau) |
+| Exchange | `seblak.events` (tipe `topic`, durable) |
+| Routing key | `order.created` |
+| Penerbit | Layanan Pesanan (`App\Services\OrderPublisher`) |
+| Penerima | `dapur.orders` (Dapur), `pembukuan.orders` (Pembukuan) |
+| Format isi | JSON, `content_type: application/json`, `delivery_mode: persistent` |
 
 Pesan yang dipublikasikan mengikuti format event yang tetap:
 
 ```json
 {
   "event": "order.created",
-  "data": { },
-  "occurred_at": "2026-10-21T02:24:00.081070Z"
+  "data": {
+    "id": 36,
+    "nama_pelanggan": "Budi",
+    "nama_menu": "Ceker, Kerupuk Putih",
+    "jumlah": 5,
+    "harga": "8000.00",
+    "total_harga": "8000.00",
+    "metode_pembayaran": "tunai",
+    "status": "diterima",
+    "items": [
+      {
+        "id": 30,
+        "order_id": 36,
+        "menu_id": 16,
+        "nama_menu": "Ceker",
+        "jumlah": 3,
+        "harga_satuan": "2000.00",
+        "subtotal": "6000.00"
+      }
+    ]
+  },
+  "occurred_at": "2026-10-21T06:59:02.000000Z"
 }
 ```
+
+Field beserta tipenya:
+
+| Field | Tipe | Keterangan |
+|-------|------|-----------|
+| `event` | string | Nama event (`order.created`) |
+| `data.id` | integer | ID pesanan |
+| `data.nama_pelanggan` | string | Nama pelanggan |
+| `data.nama_menu` | string | Gabungan nama menu |
+| `data.jumlah` | integer | Total jumlah item |
+| `data.harga` | string (decimal) | Total harga |
+| `data.total_harga` | string (decimal) | Total harga |
+| `data.metode_pembayaran` | string | Metode pembayaran |
+| `data.status` | string | Status awal (`diterima`) |
+| `data.items` | array | Rincian item pesanan |
+| `data.items[].menu_id` | integer | ID menu |
+| `data.items[].nama_menu` | string | Nama menu item |
+| `data.items[].jumlah` | integer | Jumlah item |
+| `data.items[].harga_satuan` | string (decimal) | Harga satuan |
+| `data.items[].subtotal` | string (decimal) | Subtotal item |
+| `occurred_at` | string (ISO-8601) | Waktu kejadian |
+
+Penerima memakai `data.id` sebagai **kunci idempoten** sehingga pesan yang dikirim ulang broker tidak dicatat dua kali.
 
 ## Instalasi dan Menjalankan Proyek
 
@@ -269,7 +349,7 @@ Bila pesan tidak muncul, pastikan hanya ada **satu** consumer yang berjalan agar
 
 ## Pengujian Otomatis
 
-Proyek menyediakan pengujian otomatis berbasis PHPUnit. Pengujian fitur pada `tests/Feature/PesananApiTest.php` memeriksa dua skenario: pembuatan pesanan yang valid harus menghasilkan HTTP 201 dan menyimpan data pada tabel `orders` serta `order_items`, sedangkan pembuatan pesanan tanpa nama pelanggan harus menghasilkan HTTP 422 beserta galat validasi pada field `nama_pelanggan`. Pada pengujian ini, `OrderPublisher` digantikan oleh objek tiruan (mock) sehingga pengujian tidak bergantung pada RabbitMQ.
+Proyek menyediakan pengujian otomatis berbasis PHPUnit. Pengujian fitur pada `tests/Feature/PesananApiTest.php` memeriksa empat skenario: pembuatan pesanan yang valid harus menghasilkan HTTP 201 dan menyimpan data pada tabel `orders` serta `order_items`; pembuatan pesanan tanpa nama pelanggan harus menghasilkan HTTP 422; stok menu harus berkurang sesuai jumlah yang dipesan; dan pesanan harus ditolak dengan HTTP 422 bila stok tidak mencukupi (stok tidak berubah). Pada pengujian ini, `OrderPublisher` digantikan oleh objek tiruan (mock) sehingga pengujian tidak bergantung pada RabbitMQ.
 
 Perintah untuk menjalankan seluruh pengujian:
 
