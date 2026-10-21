@@ -40,7 +40,8 @@ class MenuController extends Controller
                                     new OA\Property(property: 'kategori', type: 'string'),
                                     new OA\Property(property: 'harga', type: 'number', format: 'float'),
                                     new OA\Property(property: 'satuan', type: 'string'),
-                                    new OA\Property(property: 'tersedia', type: 'boolean')
+                                    new OA\Property(property: 'tersedia', type: 'boolean'),
+                                    new OA\Property(property: 'stok', type: 'integer')
                                 ],
                                 type: 'object'
                             )
@@ -69,6 +70,7 @@ class MenuController extends Controller
                 'harga',
                 'satuan',
                 'tersedia',
+                'stok',
             ]);
 
         return response()->json([

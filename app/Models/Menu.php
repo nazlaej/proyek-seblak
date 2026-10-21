@@ -14,6 +14,7 @@ class Menu extends Model
         'harga',
         'satuan',
         'tersedia',
+        'stok',
     ];
 
     protected function casts(): array
@@ -21,6 +22,7 @@ class Menu extends Model
         return [
             'harga' => 'decimal:2',
             'tersedia' => 'boolean',
+            'stok' => 'integer',
         ];
     }
 

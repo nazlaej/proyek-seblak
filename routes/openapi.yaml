@@ -46,6 +46,7 @@ paths:
                     harga: 3000
                     satuan: "item"
                     tersedia: true
+                    stok: 20
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -72,7 +73,7 @@ paths:
           $ref: '#/components/responses/ServerError'
     post:
       summary: Membuat pesanan baru
-      description: Menyimpan pesanan beserta detailnya ke database dan menerbitkan event order.created ke RabbitMQ.
+      description: Menyimpan pesanan beserta detailnya ke database, memeriksa dan mengurangi stok menu, lalu menerbitkan event order.created ke RabbitMQ. Pesanan ditolak bila stok tidak mencukupi.
       operationId: createOrder
       tags:
         - Pesanan
@@ -128,7 +129,26 @@ paths:
                       harga_satuan: 3000
                       subtotal: 6000
         '422':
-          $ref: '#/components/responses/ValidationError'
+          description: Data tidak valid atau stok menu tidak mencukupi.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              examples:
+                validasi:
+                  value:
+                    type: "https://example.com/probs/validation-error"
+                    title: "Data tidak valid"
+                    status: 422
+                    detail: "Nama pelanggan wajib diisi."
+                    instance: "/api/v1/pesanan"
+                stok-tidak-cukup:
+                  value:
+                    type: "https://example.com/probs/validation-error"
+                    title: "Data tidak valid"
+                    status: 422
+                    detail: "Stok Ceker tinggal 0, tidak cukup untuk 2."
+                    instance: "/api/v1/pesanan"
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -305,6 +325,10 @@ components:
         tersedia:
           type: boolean
           example: true
+        stok:
+          type: integer
+          description: Sisa stok menu. Pelanggan hanya dapat memesan selama stok mencukupi.
+          example: 20
 
     CreateOrderRequest:
       type: object

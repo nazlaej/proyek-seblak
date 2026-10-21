@@ -43,6 +43,7 @@ class PesananController extends Controller
             foreach ($validated['items'] as $item) {
                 $menu = Menu::where('kode', $item['kode_menu'])
                     ->where('tersedia', true)
+                    ->lockForUpdate()
                     ->first();
 
                 if (!$menu) {
@@ -56,6 +57,19 @@ class PesananController extends Controller
                 }
 
                 $jumlah = (int) $item['jumlah'];
+
+                if ($menu->stok < $jumlah) {
+                    throw ValidationException::withMessages([
+                        'items' => [
+                            'Stok ' . $menu->nama_menu . ' tinggal ' .
+                            $menu->stok . ', tidak cukup untuk ' .
+                            $jumlah . '.',
+                        ],
+                    ]);
+                }
+
+                $menu->decrement('stok', $jumlah);
+
                 $harga = (float) $menu->harga;
                 $subtotal = $jumlah * $harga;
 
