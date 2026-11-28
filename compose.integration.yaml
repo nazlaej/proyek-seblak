@@ -1,0 +1,95 @@
+# Infrastructure only. Run integration Laravel apps/consumers from the host
+# with each service's .env.integration; no development network is attached.
+name: seblak-integration
+
+services:
+  mysql-pesanan-it:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PESANAN_ROOT_PASSWORD:?Set MYSQL_PESANAN_ROOT_PASSWORD in the local integration environment}
+      MYSQL_DATABASE: seblak_pesanan_test
+      MYSQL_USER: seblak_pesanan_it
+      MYSQL_PASSWORD: ${MYSQL_PESANAN_PASSWORD:?Set MYSQL_PESANAN_PASSWORD in the local integration environment}
+    ports:
+      - "127.0.0.1:13309:3306"
+    volumes:
+      - mysql-pesanan-it-data:/var/lib/mysql
+    networks:
+      - seblak-it-net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  mysql-dapur-it:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_DAPUR_ROOT_PASSWORD:?Set MYSQL_DAPUR_ROOT_PASSWORD in the local integration environment}
+      MYSQL_DATABASE: seblak_dapur_test
+      MYSQL_USER: seblak_dapur_it
+      MYSQL_PASSWORD: ${MYSQL_DAPUR_PASSWORD:?Set MYSQL_DAPUR_PASSWORD in the local integration environment}
+    ports:
+      - "127.0.0.1:13310:3306"
+    volumes:
+      - mysql-dapur-it-data:/var/lib/mysql
+    networks:
+      - seblak-it-net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  mysql-pembukuan-it:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_PEMBUKUAN_ROOT_PASSWORD:?Set MYSQL_PEMBUKUAN_ROOT_PASSWORD in the local integration environment}
+      MYSQL_DATABASE: seblak_pembukuan_test
+      MYSQL_USER: seblak_pembukuan_it
+      MYSQL_PASSWORD: ${MYSQL_PEMBUKUAN_PASSWORD:?Set MYSQL_PEMBUKUAN_PASSWORD in the local integration environment}
+    ports:
+      - "127.0.0.1:13308:3306"
+    volumes:
+      - mysql-pembukuan-it-data:/var/lib/mysql
+    networks:
+      - seblak-it-net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  rabbitmq-it:
+    image: rabbitmq:4.3-management
+    environment:
+      RABBITMQ_DEFAULT_USER: seblak_it
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_IT_PASSWORD:?Set RABBITMQ_IT_PASSWORD in the local integration environment}
+      RABBITMQ_DEFAULT_VHOST: /seblak-test
+    ports:
+      - "127.0.0.1:5674:5672"
+      - "127.0.0.1:15674:15672"
+    volumes:
+      - rabbitmq-it-data:/var/lib/rabbitmq
+    networks:
+      - seblak-it-net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+networks:
+  seblak-it-net:
+    name: seblak-it-net
+    driver: bridge
+
+volumes:
+  mysql-pesanan-it-data:
+    name: seblak-it-pesanan-mysql-data
+  mysql-dapur-it-data:
+    name: seblak-it-dapur-mysql-data
+  mysql-pembukuan-it-data:
+    name: seblak-it-pembukuan-mysql-data
+  rabbitmq-it-data:
+    name: seblak-it-rabbitmq-data
