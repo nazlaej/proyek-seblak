@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Order extends Model
 {
+    protected $hidden = ['external_order_id', 'external_payload_hash'];
+
     protected $fillable = [
         'nama_pelanggan',
         'nama_menu',
@@ -15,6 +17,10 @@ class Order extends Model
         'total_harga',
         'metode_pembayaran',
         'status',
+        'alasan_pembatalan',
+        'sumber_pesanan',
+        'external_order_id',
+        'external_payload_hash',
     ];
 
     protected function casts(): array

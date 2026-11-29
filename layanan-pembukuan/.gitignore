@@ -30,3 +30,4 @@ Thumbs.db
 .npmrc
 AGENTS.md
 CLAUDE.md
+/.env.integration

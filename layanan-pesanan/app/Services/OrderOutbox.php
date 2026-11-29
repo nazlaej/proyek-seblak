@@ -29,4 +29,34 @@ class OrderOutbox
             ],
         ]);
     }
+
+    /** Record a status change in the same transaction as the order update. */
+    public function recordStatusChanged(Order $order, string $previousStatus): OutboxMessage
+    {
+        $order->loadMissing('items');
+        $eventId = (string) Str::uuid();
+        $createdEventId = OutboxMessage::query()
+            ->where('aggregate_type', 'order')
+            ->where('aggregate_id', (string) $order->id)
+            ->where('event_name', 'order.created')
+            ->orderBy('id')
+            ->value('event_id');
+
+        return OutboxMessage::query()->create([
+            'event_id' => $eventId,
+            'event_name' => 'order.status_changed',
+            'aggregate_type' => 'order',
+            'aggregate_id' => (string) $order->id,
+            'payload' => [
+                'event_id' => $eventId,
+                'event' => 'order.status_changed',
+                'order_created_event_id' => $createdEventId,
+                'previous_status' => $previousStatus,
+                'status' => $order->status,
+                'alasan_pembatalan' => $order->alasan_pembatalan,
+                'data' => $order->toArray(),
+                'occurred_at' => now()->toISOString(),
+            ],
+        ]);
+    }
 }

@@ -22,6 +22,7 @@ services:
         networks:
             - sail
             - pesanan
+            - oauth-internal
         depends_on:
             - mysql
     mysql:
@@ -55,6 +56,9 @@ networks:
     pesanan:
         external: true
         name: layanan-pesanan_sail
+    oauth-internal:
+        external: true
+        name: seblak-oauth-internal
 volumes:
     sail-mysql:
         driver: local

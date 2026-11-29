@@ -47,7 +47,88 @@ class CatatPenjualanTest extends TestCase
         $jurnal = JurnalPenjualan::sole();
         $this->assertSame('Ceker', $jurnal->nama_menu);
         $this->assertSame(3, $jurnal->jumlah);
+        $this->assertNull($jurnal->harga_satuan);
         $this->assertSame(6000, $jurnal->total);
+    }
+
+    public function test_status_event_ke_jurnal_lama_mempertahankan_harga_dan_total_historis(): void
+    {
+        JurnalPenjualan::query()->create([
+            'message_id' => 'order-lama-702',
+            'order_id' => 702,
+            'nama_menu' => 'Menu lama',
+            'jumlah' => 2,
+            'harga_satuan' => 2000,
+            'total' => 4000,
+            'terjadi_pada' => '2026-10-01 10:00:00',
+            'status' => 'diterima',
+            'sumber_pesanan' => 'lokal',
+            'status_updated_at' => '2026-10-01 02:00:00',
+        ]);
+
+        $event = [
+            'event' => 'order.status_changed',
+            'order_created_event_id' => 'order-lama-702',
+            'status' => 'selesai',
+            'occurred_at' => '2026-10-01T10:15:00+07:00',
+            'data' => [
+                'id' => 702,
+                'nama_menu' => 'Menu lama',
+                'jumlah' => 2,
+                'harga' => 6000,
+                'total_harga' => 6000,
+            ],
+        ];
+
+        app(CatatPenjualan::class)($event, 'status-event-702');
+
+        $this->assertDatabaseCount('jurnal_penjualan', 1);
+        $this->assertDatabaseHas('jurnal_penjualan', [
+            'order_id' => 702,
+            'harga_satuan' => 2000,
+            'total' => 4000,
+            'status' => 'selesai',
+        ]);
+    }
+
+    public function test_migration_membuat_harga_satuan_nullable_dan_mempertahankan_data_lama(): void
+    {
+        $defaultConnection = config('database.default');
+        config(['database.connections.legacy_harga_satuan' => [
+            'driver' => 'sqlite',
+            'database' => ':memory:',
+            'prefix' => '',
+            'foreign_key_constraints' => true,
+        ]]);
+        DB::purge('legacy_harga_satuan');
+        config(['database.default' => 'legacy_harga_satuan']);
+
+        try {
+            Schema::create('jurnal_penjualan', function (Blueprint $table): void {
+                $table->id();
+                $table->unsignedBigInteger('harga_satuan');
+                $table->unsignedBigInteger('total');
+            });
+            DB::table('jurnal_penjualan')->insert([
+                'harga_satuan' => 2000,
+                'total' => 4000,
+            ]);
+
+            $migration = require database_path('migrations/2026_11_28_125132_make_harga_satuan_nullable_on_jurnal_penjualan_table.php');
+            $migration->up();
+            DB::table('jurnal_penjualan')->insert([
+                'harga_satuan' => null,
+                'total' => 6000,
+            ]);
+
+            $this->assertSame(2000, (int) DB::table('jurnal_penjualan')->where('id', 1)->value('harga_satuan'));
+            $this->assertSame(4000, (int) DB::table('jurnal_penjualan')->where('id', 1)->value('total'));
+            $this->assertSame(1, DB::table('jurnal_penjualan')->whereNull('harga_satuan')->count());
+            $this->assertSame(2, DB::table('jurnal_penjualan')->count());
+        } finally {
+            config(['database.default' => $defaultConnection]);
+            DB::purge('legacy_harga_satuan');
+        }
     }
 
     public function test_pesan_yang_sama_tidak_dicatat_dua_kali(): void

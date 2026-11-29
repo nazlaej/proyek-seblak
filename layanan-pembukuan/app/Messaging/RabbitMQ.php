@@ -34,5 +34,6 @@ class RabbitMQ
         $channel->queue_declare('pembukuan.orders', false, true, false, false, false,
             new AMQPTable(['x-dead-letter-exchange' => 'seblak.dlx']));
         $channel->queue_bind('pembukuan.orders', 'seblak.events', 'order.created');
+        $channel->queue_bind('pembukuan.orders', 'seblak.events', 'order.status_changed');
     }
 }

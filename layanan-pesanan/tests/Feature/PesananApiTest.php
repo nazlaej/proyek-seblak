@@ -5,8 +5,12 @@ namespace Tests\Feature;
 use App\Models\Menu;
 use App\Models\Order;
 use App\Models\OutboxMessage;
+use App\Models\User;
 use App\Services\OrderPublisher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class PesananApiTest extends TestCase
@@ -26,7 +30,7 @@ class PesananApiTest extends TestCase
         ]);
     }
 
-    private function buatPesanan(string $kode, int $jumlah = 2): \Illuminate\Testing\TestResponse
+    private function buatPesanan(string $kode, int $jumlah = 2): TestResponse
     {
         return $this->postJson('/api/v1/pesanan', [
             'nama_pelanggan' => 'Pelanggan Test',
@@ -108,6 +112,7 @@ class PesananApiTest extends TestCase
 
     public function test_perubahan_status_yang_ditolak_memakai_problem_details(): void
     {
+        Sanctum::actingAs(User::factory()->create(['role' => 'kasir']), ['kasir']);
         $order = Order::create([
             'nama_pelanggan' => 'Pelanggan Test',
             'nama_menu' => 'Menu Test',
@@ -127,21 +132,42 @@ class PesananApiTest extends TestCase
 
     public function test_pembatalan_mengunci_pesanan_mengembalikan_stok_satu_kali(): void
     {
-        $this->mock(OrderPublisher::class, fn ($mock) => $mock->shouldReceive('publish')->once());
+        Sanctum::actingAs(User::factory()->create(['role' => 'kasir']), ['kasir']);
+        $this->mock(OrderPublisher::class, fn ($mock) => $mock->shouldReceive('publish')->twice());
         $this->menu('TEST008', 10);
         $created = $this->buatPesanan('TEST008', 3)->assertCreated();
         $orderId = $created->json('data.id');
         $this->assertDatabaseHas('menus', ['kode' => 'TEST008', 'stok' => 7]);
 
-        $this->postJson('/api/v1/pesanan/'.$orderId.'/perubahan-status', ['status' => 'dibatalkan'])
+        $this->postJson('/api/v1/pesanan/'.$orderId.'/perubahan-status', ['status' => 'dibatalkan', 'alasan_pembatalan' => 'Permintaan pelanggan'])
             ->assertOk()
             ->assertJsonPath('data.status', 'dibatalkan');
         $this->assertDatabaseHas('menus', ['kode' => 'TEST008', 'stok' => 10]);
+        $this->assertDatabaseHas('orders', ['id' => $orderId, 'alasan_pembatalan' => 'Permintaan pelanggan']);
 
-        $this->postJson('/api/v1/pesanan/'.$orderId.'/perubahan-status', ['status' => 'dibatalkan'])
+        $this->postJson('/api/v1/pesanan/'.$orderId.'/perubahan-status', ['status' => 'dibatalkan', 'alasan_pembatalan' => 'Permintaan pelanggan'])
             ->assertStatus(409)
             ->assertHeader('Content-Type', 'application/problem+json');
         $this->assertDatabaseHas('menus', ['kode' => 'TEST008', 'stok' => 10]);
+    }
+
+    public function test_detail_pelanggan_tidak_membocorkan_alasan_pembatalan(): void
+    {
+        $order = Order::create([
+            'nama_pelanggan' => 'Pelanggan Test',
+            'nama_menu' => 'Seblak',
+            'jumlah' => 1,
+            'harga' => 12000,
+            'total_harga' => 12000,
+            'status' => 'dibatalkan',
+            'alasan_pembatalan' => 'Catatan internal kasir',
+        ]);
+
+        $this->getJson('/api/v1/pesanan/'.$order->id)
+            ->assertOk()
+            ->assertJsonPath('data.id', $order->id)
+            ->assertJsonPath('data.status', 'dibatalkan')
+            ->assertJsonMissingPath('data.alasan_pembatalan');
     }
 
     public function test_endpoint_lama_mencatat_outbox_dan_kompatibel_dengan_publisher_baru(): void
@@ -165,7 +191,7 @@ class PesananApiTest extends TestCase
     public function test_publisher_mencatat_outbox_pending_saat_broker_tidak_tersedia(): void
     {
         $outbox = OutboxMessage::create([
-            'event_id' => (string) \Illuminate\Support\Str::uuid(),
+            'event_id' => (string) Str::uuid(),
             'event_name' => 'order.created',
             'aggregate_type' => 'order',
             'aggregate_id' => '999',

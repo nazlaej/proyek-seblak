@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true">
+    <testsuites>
+        <testsuite name="Unit"><directory>tests/Unit</directory></testsuite>
+        <testsuite name="Feature"><directory>tests/Feature</directory></testsuite>
+    </testsuites>
+    <source><include><directory>app</directory></include></source>
+    <php>
+        <env name="APP_ENV" value="integration" force="true"/>
+        <env name="APP_CONFIG_CACHE" value="/tmp/seblak-pesanan-integration-config-cache.php" force="true"/>
+        <env name="DB_CONNECTION" value="mysql" force="true"/>
+        <env name="DB_HOST" value="127.0.0.1" force="true"/>
+        <env name="DB_PORT" value="13309" force="true"/>
+        <env name="DB_DATABASE" value="seblak_pesanan_test" force="true"/>
+        <env name="DB_USERNAME" value="seblak_pesanan_it" force="true"/>
+        <env name="DB_URL" value="" force="true"/>
+        <env name="RABBITMQ_HOST" value="127.0.0.1" force="true"/>
+        <env name="RABBITMQ_PORT" value="5674" force="true"/>
+        <env name="RABBITMQ_USER" value="seblak_it" force="true"/>
+        <env name="RABBITMQ_VHOST" value="/seblak-test" force="true"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
+    </php>
+</phpunit>

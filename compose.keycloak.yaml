@@ -1,0 +1,27 @@
+name: seblak-keycloak
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm", "--hostname=http://localhost:18081"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD:?Set KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD in the shell before starting Keycloak}
+    ports:
+      - "127.0.0.1:18081:8080"
+    networks:
+      default: {}
+      oauth-internal:
+        aliases:
+          - keycloak-oauth
+    volumes:
+      - ./keycloak/realm-seblak.json:/opt/keycloak/data/import/realm-seblak.json:ro
+      - seblak-keycloak-data:/opt/keycloak/data/h2
+
+networks:
+  oauth-internal:
+    external: true
+    name: seblak-oauth-internal
+
+volumes:
+  seblak-keycloak-data:
+    name: seblak-keycloak-data

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 650">
+  <defs>
+    <linearGradient id="background" x2="1" y2="1"><stop stop-color="#6f1715"/><stop offset="1" stop-color="#bd4b20"/></linearGradient>
+    <radialGradient id="soup"><stop stop-color="#ef9b36"/><stop offset="1" stop-color="#bd4b20"/></radialGradient>
+  </defs>
+  <rect width="900" height="650" fill="url(#background)"/>
+  <circle cx="710" cy="100" r="190" fill="#f4bd6b" opacity=".16"/>
+  <circle cx="170" cy="540" r="230" fill="#fff4df" opacity=".08"/>
+  <path d="M250 330h400l-38 130c-15 54-65 88-138 88h-48c-73 0-123-34-138-88z" fill="#fff4df"/>
+  <ellipse cx="450" cy="330" rx="200" ry="68" fill="#55221b"/>
+  <ellipse cx="450" cy="320" rx="177" ry="48" fill="url(#soup)"/>
+  <path d="M348 313c25-40 51 27 79-8s51 24 78-7 44 12 70-7" fill="none" stroke="#fff4df" stroke-linecap="round" stroke-width="15"/>
+  <circle cx="373" cy="294" r="17" fill="#f8dfb5"/><circle cx="451" cy="335" r="15" fill="#f8dfb5"/><circle cx="526" cy="294" r="16" fill="#f8dfb5"/>
+  <path d="M435 245c-13-31 6-60 43-67 13 25 3 48-24 63m24-63 27-20" fill="none" stroke="#ed8b24" stroke-linecap="round" stroke-linejoin="round" stroke-width="13"/>
+  <path d="M335 477h230" stroke="#bd4b20" stroke-linecap="round" stroke-width="12"/>
+  <text x="450" y="570" text-anchor="middle" fill="#fff4df" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" letter-spacing="3">ILUSTRASI SEMENTARA · FOTO ASLI MENYUSUL</text>
+</svg>

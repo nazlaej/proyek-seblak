@@ -17,8 +17,174 @@ tags:
     description: Informasi menu yang tersedia
   - name: Pesanan
     description: Pengelolaan pesanan pelanggan
+  - name: Kasir
+    description: Autentikasi pegawai dan endpoint kasir
+  - name: Pesanan Eksternal
+    description: Penerimaan pesanan dari WhatsApp dan GoFood
+  - name: Internal
+    description: Endpoint service-to-service internal
 
 paths:
+  /api/v1/internal/pesanan/status-snapshot:
+    get:
+      summary: Mengambil snapshot status pesanan untuk Layanan Pembukuan
+      description: >-
+        Endpoint read-only untuk service account. Memerlukan JWT RS256 dari Keycloak,
+        audience layanan Pesanan, client yang diizinkan, dan scope pesanan:status.
+        Token URL mengarah ke realm integrasi lokal seblak-internal.
+      operationId: getInternalOrderStatusSnapshot
+      tags: [Internal]
+      security:
+        - keycloakClientCredentials: [pesanan:status]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+        - name: after_order_id
+          in: query
+          required: false
+          description: Cursor untuk halaman dalam satu siklus pemindaian; siklus baru mulai tanpa cursor.
+          schema: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: Snapshot status satu halaman.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schema_version, exported_at, orders, pagination]
+                properties:
+                  schema_version: {type: integer, enum: [1]}
+                  exported_at: {type: string, format: date-time}
+                  orders:
+                    type: array
+                    items:
+                      type: object
+                      required: [order_id, order_created_event_id, status, alasan_pembatalan, sumber_pesanan, status_updated_at]
+                      properties:
+                        order_id: {type: integer}
+                        order_created_event_id: {type: string, nullable: true}
+                        status: {type: string}
+                        alasan_pembatalan: {type: string, nullable: true}
+                        sumber_pesanan: {type: string}
+                        status_updated_at: {type: string, format: date-time}
+                  pagination:
+                    type: object
+                    required: [limit, next_cursor, has_more]
+                    properties:
+                      limit: {type: integer}
+                      next_cursor: {type: integer, nullable: true}
+                      has_more: {type: boolean}
+        '401':
+          description: Token tidak ada atau tidak valid.
+          headers:
+            WWW-Authenticate:
+              schema: {type: string}
+        '403':
+          description: Client tidak diizinkan atau scope pesanan:status tidak tersedia.
+          headers:
+            WWW-Authenticate:
+              schema: {type: string}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429':
+          description: Batas 60 permintaan per menit per client telah tercapai.
+          headers:
+            Retry-After:
+              schema: {type: integer}
+        '503': {description: Konfigurasi OIDC atau JWKS tidak tersedia}
+  /api/v1/kasir/login:
+    post:
+      summary: Login kasir
+      operationId: loginKasir
+      tags: [Kasir]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email}
+                password: {type: string, format: password}
+      responses:
+        '200':
+          description: Token kasir berhasil dibuat.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token_type: {type: string, example: Bearer}
+                  access_token: {type: string}
+                  user: {type: object}
+        '401': {description: Kredensial kasir tidak valid}
+        '422': {$ref: '#/components/responses/ValidationError'}
+
+  /api/v1/pesanan/eksternal:
+    post:
+      summary: Menerima pesanan WhatsApp atau GoFood
+      description: >-
+        Memerlukan HMAC-SHA256. X-Order-Channel memilih secret kanal dan harus cocok dengan sumber_pesanan.
+        Tanda tangan hex dihitung dari timestamp + newline + channel + newline + Idempotency-Key + newline + body mentah.
+        Timestamp harus berjarak maksimal 300 detik. Request dengan key dan payload sama mengembalikan pesanan yang sama.
+      operationId: createExternalOrder
+      tags: [Pesanan Eksternal]
+      parameters:
+        - name: X-Order-Channel
+          in: header
+          required: true
+          schema: {type: string, enum: [whatsapp, gofood]}
+        - name: X-Order-Timestamp
+          in: header
+          required: true
+          description: Unix timestamp detik, valid selama 300 detik.
+          schema: {type: string}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: ID pesanan unik dari kanal; 1 sampai 128 karakter [A-Za-z0-9._:-].
+          schema: {type: string, maxLength: 128}
+        - name: X-Order-Signature
+          in: header
+          required: true
+          description: Hex HMAC-SHA256 atas canonical string yang dijelaskan di deskripsi.
+          schema: {type: string, pattern: '^[a-fA-F0-9]{64}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/CreateOrderRequest'
+                - type: object
+                  required: [sumber_pesanan]
+                  properties:
+                    sumber_pesanan: {type: string, enum: [whatsapp, gofood]}
+            example:
+              sumber_pesanan: whatsapp
+              nama_pelanggan: Pelanggan WA
+              metode_pembayaran: QRIS
+              items:
+                - {kode_menu: MIN001, jumlah: 2}
+      responses:
+        '200':
+          description: Request duplikat dengan payload yang sama; pesanan lama dikembalikan.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderResponse'}
+        '201':
+          description: Pesanan eksternal baru diterima.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OrderResponse'}
+        '401': {description: Timestamp atau tanda tangan tidak valid}
+        '409': {description: Idempotency-Key sudah digunakan dengan payload berbeda}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {description: Batas permintaan terlampaui}
+        '503': {description: Secret integrasi kanal belum dikonfigurasi}
+
   /api/v1/menu:
     get:
       summary: Menampilkan daftar menu
@@ -64,6 +230,8 @@ paths:
       operationId: daftarPesanan
       tags:
         - Pesanan
+      security:
+        - bearerAuth: []
       responses:
         '200':
           description: Daftar pesanan berhasil ditampilkan.
@@ -174,10 +342,12 @@ paths:
   /api/v1/pesanan/{nomor}/perubahan-status:
     post:
       summary: Mengubah status pesanan
-      description: Mengubah status pesanan sesuai alur yang diizinkan (diterima, dimasak, siap, selesai).
+      description: Mengubah status pesanan sesuai alur yang diizinkan. alasan_pembatalan wajib diisi jika status dibatalkan.
       operationId: ubahStatusPesanan
       tags:
         - Pesanan
+      security:
+        - bearerAuth: []
       parameters:
         - name: nomor
           in: path
@@ -191,17 +361,18 @@ paths:
           application/json:
             schema:
               type: object
-              required:
-                - status
+              required: [status]
               properties:
                 status:
                   type: string
-                  enum:
-                    - dimasak
-                    - siap
-                    - selesai
-                    - dibatalkan
-                  example: dimasak
+                  enum: [dimasak, siap, selesai, dibatalkan]
+                alasan_pembatalan:
+                  type: string
+                  maxLength: 1000
+                  description: Wajib jika status dibatalkan.
+            example:
+              status: dibatalkan
+              alasan_pembatalan: Permintaan pelanggan
       responses:
         '200':
           description: Status pesanan berhasil diperbarui.
@@ -210,21 +381,29 @@ paths:
               schema:
                 type: object
                 properties:
-                  message:
-                    type: string
-                    example: Status pesanan berhasil diperbarui.
-                  data:
-                    $ref: '#/components/schemas/Order'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/ServerError'
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/Order'}
+        '401': {description: Token kasir tidak valid atau tidak tersedia}
+        '403': {description: Token tidak memiliki kemampuan kasir}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '500': {$ref: '#/components/responses/ServerError'}
 
 components:
+  securitySchemes:
+    keycloakClientCredentials:
+      type: oauth2
+      description: OAuth 2.0 Client Credentials untuk service account internal. Issuer lokal realm integrasi Keycloak seblak-internal.
+      flows:
+        clientCredentials:
+          tokenUrl: http://localhost:18081/realms/seblak-internal/protocol/openid-connect/token
+          scopes:
+            pesanan:status: Membaca snapshot status pesanan
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum
   responses:
     NotFound:
       description: Pesanan tidak ditemukan.
@@ -383,6 +562,12 @@ components:
           minimum: 1
           example: 2
 
+    OrderResponse:
+      type: object
+      properties:
+        message: {type: string}
+        data: {$ref: '#/components/schemas/Order'}
+
     Order:
       type: object
       properties:
@@ -413,6 +598,13 @@ components:
         status:
           type: string
           example: "diterima"
+        alasan_pembatalan:
+          type: string
+          nullable: true
+          example: "Permintaan pelanggan"
+        sumber_pesanan:
+          type: string
+          example: lokal
         items:
           type: array
           items:

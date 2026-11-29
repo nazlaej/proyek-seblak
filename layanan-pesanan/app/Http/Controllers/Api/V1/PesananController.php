@@ -5,12 +5,12 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Menu;
 use App\Models\Order;
+use App\Services\CreateOrder;
 use App\Services\OrderOutbox;
 use App\Services\OrderPublisher;
 use App\Support\ApiProblem;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 
 class PesananController extends Controller
 {
@@ -21,7 +21,7 @@ class PesananController extends Controller
         ], 200);
     }
 
-    public function store(Request $request, OrderPublisher $publisher, OrderOutbox $outbox)
+    public function store(Request $request, OrderPublisher $publisher, CreateOrder $createOrder, OrderOutbox $outbox)
     {
         $validated = $request->validate([
             'nama_pelanggan' => 'required|string|max:255',
@@ -31,71 +31,13 @@ class PesananController extends Controller
             'items.*.jumlah' => 'required|integer|min:1',
         ]);
 
-        $transaksi = DB::transaction(function () use ($validated, $outbox) {
-            $itemsPesanan = [];
-            $totalHarga = 0;
-
-            foreach ($validated['items'] as $item) {
-                $menu = Menu::where('kode', $item['kode_menu'])
-                    ->where('tersedia', true)
-                    ->lockForUpdate()
-                    ->first();
-
-                if (! $menu) {
-                    throw ValidationException::withMessages([
-                        'items' => ['Menu dengan kode '.$item['kode_menu'].' tidak tersedia.'],
-                    ]);
-                }
-
-                $jumlah = (int) $item['jumlah'];
-                if ($menu->stok < $jumlah) {
-                    throw ValidationException::withMessages([
-                        'items' => ['Stok '.$menu->nama_menu.' tinggal '.$menu->stok.', tidak cukup untuk '.$jumlah.'.'],
-                    ]);
-                }
-
-                $menu->decrement('stok', $jumlah);
-                $harga = (float) $menu->harga;
-                $subtotal = $jumlah * $harga;
-                $itemsPesanan[] = [
-                    'menu_id' => $menu->id,
-                    'nama_menu' => $menu->nama_menu,
-                    'jumlah' => $jumlah,
-                    'harga_satuan' => $harga,
-                    'subtotal' => $subtotal,
-                ];
-                $totalHarga += $subtotal;
-            }
-
-            $pesanan = Order::create([
-                'nama_pelanggan' => $validated['nama_pelanggan'],
-                'nama_menu' => implode(', ', array_column($itemsPesanan, 'nama_menu')),
-                'jumlah' => array_sum(array_column($itemsPesanan, 'jumlah')),
-                'harga' => $totalHarga,
-                'total_harga' => $totalHarga,
-                'metode_pembayaran' => $validated['metode_pembayaran'] ?? null,
-                'status' => 'diterima',
-            ]);
-
-            foreach ($itemsPesanan as $item) {
-                $pesanan->items()->create($item);
-            }
-
-            $pesanan->load('items');
-
-            return [
-                'order' => $pesanan,
-                'outbox' => $outbox->recordCreated($pesanan),
-            ];
-        });
-
-        // Gagal publish tidak membatalkan pesanan; outbox tetap tertunda untuk retry manual.
-        $publisher->publish($transaksi['outbox']);
+        $result = $createOrder->handle($validated, 'lokal', $outbox);
+        $publisher->publish($result['outbox']);
 
         return response()->json([
             'message' => 'Pesanan berhasil dibuat.',
-            'data' => $transaksi['order'],
-        ], 201)->header('Location', url('/api/v1/pesanan/'.$transaksi['order']->id));
+            'data' => $result['order'],
+        ], 201)->header('Location', url('/api/v1/pesanan/'.$result['order']->id));
     }
 
     public function show(string $nomor)
@@ -110,18 +52,23 @@ class PesananController extends Controller
             );
         }
 
+        // Alasan pembatalan adalah catatan internal; jangan sertakan di detail pelanggan publik.
+        $pesanan->makeHidden(['alasan_pembatalan']);
+
         return response()->json(['data' => $pesanan], 200);
     }
 
-    public function ubahStatus(Request $request, string $nomor)
+    public function ubahStatus(Request $request, OrderPublisher $publisher, OrderOutbox $outbox, string $nomor)
     {
         $validated = $request->validate([
             'status' => 'required|string|in:dimasak,siap,selesai,dibatalkan',
+            'alasan_pembatalan' => 'required_if:status,dibatalkan|nullable|string|max:1000|prohibited_unless:status,dibatalkan',
         ]);
         $statusBaru = $validated['status'];
+        $alasanPembatalan = $statusBaru === 'dibatalkan' ? $validated['alasan_pembatalan'] : null;
 
         // Pemeriksaan status, penguncian, pemulihan stok, dan perubahan status atomik.
-        $hasil = DB::transaction(function () use ($nomor, $statusBaru) {
+        $hasil = DB::transaction(function () use ($nomor, $statusBaru, $alasanPembatalan, $outbox) {
             $pesanan = Order::whereKey($nomor)->lockForUpdate()->first();
             if (! $pesanan) {
                 return ['problem' => [
@@ -170,9 +117,17 @@ class PesananController extends Controller
                 }
             }
 
-            $pesanan->update(['status' => $statusBaru]);
+            $statusSebelumnya = $pesanan->status;
+            $pesanan->update([
+                'status' => $statusBaru,
+                'alasan_pembatalan' => $alasanPembatalan,
+            ]);
+            $pesanan->refresh()->load('items');
 
-            return ['order' => $pesanan->fresh()->load('items')];
+            return [
+                'order' => $pesanan,
+                'outbox' => $outbox->recordStatusChanged($pesanan, $statusSebelumnya),
+            ];
         });
 
         if (isset($hasil['problem'])) {
@@ -186,6 +141,8 @@ class PesananController extends Controller
                 $problem['extensions'],
             );
         }
+
+        $publisher->publish($hasil['outbox']);
 
         return response()->json([
             'message' => 'Status pesanan berhasil diperbarui.',

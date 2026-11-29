@@ -66,8 +66,8 @@ Setiap pesanan yang dicatat menghasilkan satu baris pada tabel `jurnal_penjualan
 | `message_id` | string (unik) | Kunci idempoten: satu pesan = satu baris jurnal. |
 | `nama_menu` | string(100) | Nama menu yang terjual. |
 | `jumlah` | unsignedInteger | Jumlah item terjual. |
-| `harga_satuan` | unsignedBigInteger | Harga per satuan. |
-| `total` | unsignedBigInteger | Hasil kali jumlah dengan harga satuan. |
+| `harga_satuan` | unsignedBigInteger nullable | Kolom legacy; NULL untuk order baru karena payload menyediakan total transaksi, bukan harga per unit. |
+| `total` | unsignedBigInteger | Nilai resmi total transaksi dari payload pesanan. |
 | `terjadi_pada` | timestamp | Waktu pesanan terjadi. |
 | `created_at`, `updated_at` | timestamp | Waktu pembuatan dan pembaruan data. |
 
@@ -172,3 +172,7 @@ Kredensial RabbitMQ Management tidak dicantumkan pada dokumentasi ini karena ber
 ## Penutup
 
 Layanan Pembukuan Warung Seblak Ngakak menutup rantai pemesanan dengan mencatat setiap penjualan secara otomatis dan andal. Dengan memanfaatkan queue tersendiri beserta dead letter queue, layanan ini memastikan tidak ada penjualan yang terlewat maupun tercatat ganda, sementara proses pemesanan di kasir tetap berjalan cepat. Pola ini memperlihatkan bagaimana beberapa layanan independen dapat bekerja sama di atas satu aliran event yang sama.
+
+## Rekonsiliasi status jurnal historis
+
+Snapshot status diekspor secara baca-saja dari Layanan Pesanan. Jalankan perintah `orders:export-journal-statuses --output=/path/privat/status-pesanan.json` pada service Pesanan, lalu pindahkan file secara aman ke host Pembukuan. Perintah `pembukuan:rekonsiliasi-status /path/privat/status-pesanan.json` hanya melakukan dry-run; tinjau hitungan `updated`, `stale`, dan `journal_missing` sebelum menjalankannya kembali dengan `--apply`. Rekonsiliasi hanya mengubah status, alasan pembatalan, sumber, timestamp, dan kaitan ID pada baris jurnal yang sudah ada. Baris yang tidak memiliki pasangan tidak dibuat otomatis, sehingga proses ini tidak menambah jurnal ganda.

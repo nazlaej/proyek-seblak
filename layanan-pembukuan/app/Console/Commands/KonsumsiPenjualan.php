@@ -34,7 +34,8 @@ class KonsumsiPenjualan extends Command
                     $messageId = $pesan->has('message_id') ? $pesan->get('message_id') : '';
 
                     $baru = $catat($event, $messageId);
-                    $this->line(($baru ? 'Dicatat  : ' : 'Dilewati : ').$pesan->getBody());
+                    $label = $baru ? 'Dicatat  :' : (($event['event'] ?? null) === 'order.status_changed' ? 'Diperbarui:' : 'Dilewati :');
+                    $this->line($label.' '.$pesan->getBody());
                     $pesan->ack();
                 } catch (PesanTidakValid|JsonException $e) {
                     // Tidak akan pernah berhasil: jangan dikembalikan ke queue, kirim ke dead letter.

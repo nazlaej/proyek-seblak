@@ -20,7 +20,10 @@ services:
         volumes:
             - '.:/var/www/html'
         networks:
-            - sail
+            sail: {}
+            oauth-internal:
+                aliases:
+                    - pesanan-api
         depends_on:
             - mysql
     rabbitmq:
@@ -68,6 +71,9 @@ services:
 networks:
     sail:
         driver: bridge
+    oauth-internal:
+        external: true
+        name: seblak-oauth-internal
 volumes:
     sail-mysql:
         driver: local
