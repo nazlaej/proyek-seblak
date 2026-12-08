@@ -449,3 +449,13 @@ Sistem Layanan Pesanan Warung Seblak Ngakak menyatukan proses pemesanan yang cep
 - Gunakan ID pesanan stabil dari WhatsApp/GoFood sebagai `Idempotency-Key`. Request ulang dengan key dan payload yang sama mengembalikan pesanan lama (`200`); key sama dengan payload berbeda ditolak (`409`). Jangan membuat key baru untuk retry transaksi yang sama.
 - Koleksi Postman tersedia di `postman/Seblak-External-Orders.postman_collection.json`. Buat environment Postman privat dengan `whatsapp_secret` dan `gofood_secret`; pre-request script menandatangani raw body. Gunakan key tetap untuk menguji retry/idempotensi. Dokumentasi Swagger/OpenAPI ada di `routes/openapi.yaml`.
 - Rekonsiliasi jurnal lama: pada Layanan Pesanan jalankan `php artisan orders:export-journal-statuses --output=/path/privat/status-pesanan.json`; transfer file secara aman ke Layanan Pembukuan, lalu jalankan `php artisan pembukuan:rekonsiliasi-status /path/privat/status-pesanan.json` untuk dry-run. Tinjau ringkasan, lalu tambahkan `--apply` secara eksplisit. Command hanya memperbarui jurnal yang sudah ada; jurnal tanpa pasangan dilaporkan dan tidak dibuat otomatis. Snapshot memuat alasan pembatalan, simpan dan hapus sesuai kebijakan data internal.
+
+## Repositori Layanan
+
+Proyek terdiri dari tiga layanan terpisah:
+
+- Layanan Pesanan (Kasir, REST API, data pesanan): https://github.com/nazlaej/proyek-seblak
+- Layanan Dapur (antrean pesanan, Owner Portal): https://github.com/nazlaej/proyek-seblak-dapur
+- Layanan Pembukuan (jurnal dan laporan keuangan): https://github.com/nazlaej/proyek-seblak-pembukuan
+
+Ketiga layanan berjalan bersama dengan RabbitMQ sebagai penghubung event.
