@@ -459,3 +459,12 @@ Proyek terdiri dari tiga layanan terpisah:
 - Layanan Pembukuan (jurnal dan laporan keuangan): https://github.com/nazlaej/proyek-seblak-pembukuan
 
 Ketiga layanan berjalan bersama dengan RabbitMQ sebagai penghubung event.
+
+## Pembaruan Terbaru (Desember 2026)
+
+- **Nomor pesanan harian** `#N` yang mulai dari 1 setiap hari (zona Asia/Jakarta) dan disinkronkan ke Dapur serta Pembukuan melalui kolom `daily_number`.
+- **Pesanan eksternal WA/GoFood** melalui `POST /api/v1/pesanan/eksternal` dengan tanda tangan HMAC-SHA256; pesanan masuk sebagai QRIS `menunggu_konfirmasi_admin` dan diverifikasi Pemilik sebelum diteruskan ke Dapur.
+- **Portal Pemilik** terhubung ke Pesanan, Dapur, dan Pembukuan; pengelolaan akun Kasir/Pembukuan dari portal (endpoint dibatasi role/middleware).
+- **Graceful shutdown consumer** Pembukuan dengan deadline handler/database, timeout lock InnoDB & metadata, serta fallback redelivery RabbitMQ.
+- **Transactional outbox** dengan retry terjadwal dan idempotensi berbasis `event_id`/`order_id`.
+- **Rekonsiliasi jurnal**: `orders:export-journal-statuses` di Pesanan dan `pembukuan:rekonsiliasi-status` di Pembukuan (dry-run default, `--apply` eksplisit).
