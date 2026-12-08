@@ -6,8 +6,8 @@
 
 | Nama | NIM | Tanggung Jawab |
 |------|-----|----------------|
-| Nadjlah Cahya Nerik Fadilah | 3224001 | Layanan Pesanan dan REST API; Portal Pemilik (BFF, autentikasi antarlayanan, UI dashboard); penyusunan laporan dan gambar. |
-| Nur Alifah Anggraeni | 1224021 | Integrasi RabbitMQ dan Outbox; perbaikan kegagalan runtime (respons 500), penanganan error, dan UI/UX awal; peninjauan dan finalisasi laporan. |
+| Nadjlah Cahya Nerik Fadilah | 3224001 | Koordinator utama: Layanan Pesanan dan REST API; UI/UX antarmuka (Kasir, Dapur, Owner Portal, Pembukuan); Portal Pemilik (BFF, autentikasi antarlayanan, dashboard); penyusunan laporan dan gambar. |
+| Nur Alifah Anggraeni (Enung) | 1224021 | Integrasi RabbitMQ dan Outbox; pemeriksaan database tahap awal; perbaikan kegagalan runtime (respons 500), penanganan error, dan bantuan UI/UX awal; peninjauan pendukung. |
 | Diva Anastasya | 1224026 | Layanan Pembukuan dan pengujian consumer: jurnal, dashboard, duplikasi pesan, serta pesan rusak/DLQ. |
 | Dira Andrianti Rahmah | 1224006 | Dokumen analisis dan alur Dapur: penyelarasan diagram, perkembangan Tugas 3, consumer Dapur, serta pencatatan hasil uji alur pesanan. |
 
