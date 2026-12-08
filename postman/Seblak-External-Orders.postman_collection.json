@@ -1,0 +1,150 @@
+{
+  "info": {
+    "name": "Seblak Ngakak - Pesanan Eksternal",
+    "description": "Uji penerimaan pesanan WhatsApp dan GoFood. Gunakan database testing atau lingkungan yang disetujui sebelum mengirim request yang membuat transaksi. Autentikasi HMAC dibuat dari secret environment whatsapp_secret/gofood_secret; secret tidak disimpan di collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8082"
+    },
+    {
+      "key": "kode_menu",
+      "value": "MIN001"
+    }
+  ],
+  "item": [
+    {
+      "name": "Terima pesanan WhatsApp",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Order-Channel",
+            "value": "whatsapp"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "wa-order-{{$guid}}"
+          },
+          {
+            "key": "X-Order-Timestamp",
+            "value": ""
+          },
+          {
+            "key": "X-Order-Signature",
+            "value": ""
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sumber_pesanan\": \"whatsapp\",\n  \"nama_pelanggan\": \"Pelanggan WhatsApp\",\n  \"metode_pembayaran\": \"QRIS\",\n  \"items\": [{\"kode_menu\": \"{{kode_menu}}\", \"jumlah\": 1}]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/pesanan/eksternal",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "pesanan",
+            "eksternal"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Terima pesanan GoFood",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Order-Channel",
+            "value": "gofood"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "gf-order-{{$guid}}"
+          },
+          {
+            "key": "X-Order-Timestamp",
+            "value": ""
+          },
+          {
+            "key": "X-Order-Signature",
+            "value": ""
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sumber_pesanan\": \"gofood\",\n  \"nama_pelanggan\": \"Pelanggan GoFood\",\n  \"metode_pembayaran\": \"platform\",\n  \"items\": [{\"kode_menu\": \"{{kode_menu}}\", \"jumlah\": 1}]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/pesanan/eksternal",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "pesanan",
+            "eksternal"
+          ]
+        }
+      },
+      "response": []
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const rawBody = pm.variables.replaceIn(pm.request.body.raw);",
+          "const payload = JSON.parse(rawBody);",
+          "const channel = pm.request.headers.get('X-Order-Channel');",
+          "const idempotencyKey = pm.variables.replaceIn(pm.request.headers.get('Idempotency-Key'));",
+          "pm.request.headers.upsert({key: 'Idempotency-Key', value: idempotencyKey});",
+          "const timestamp = Math.floor(Date.now() / 1000).toString();",
+          "const secret = pm.environment.get(channel + '_secret') || pm.collectionVariables.get(channel + '_secret');",
+          "if (!secret) { throw new Error('Set secret ' + channel + '_secret pada Postman environment privat.'); }",
+          "if (payload.sumber_pesanan !== channel) { throw new Error('X-Order-Channel harus sama dengan sumber_pesanan.'); }",
+          "const canonical = timestamp + '\\n' + channel + '\\n' + idempotencyKey + '\\n' + rawBody;",
+          "const signature = CryptoJS.HmacSHA256(canonical, secret).toString(CryptoJS.enc.Hex);",
+          "pm.request.headers.upsert({key: 'X-Order-Timestamp', value: timestamp});",
+          "pm.request.headers.upsert({key: 'X-Order-Signature', value: signature});"
+        ]
+      }
+    }
+  ]
+}

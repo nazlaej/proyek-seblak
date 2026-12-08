@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class OrderItem extends Model
 {
@@ -14,6 +15,10 @@ class OrderItem extends Model
         'jumlah',
         'harga_satuan',
         'subtotal',
+        'level_pedas',
+        'biaya_pedas',
+        'catatan',
+        'foto_menu_url',
     ];
 
     protected function casts(): array
@@ -22,6 +27,8 @@ class OrderItem extends Model
             'jumlah' => 'integer',
             'harga_satuan' => 'decimal:2',
             'subtotal' => 'decimal:2',
+            'level_pedas' => 'integer',
+            'biaya_pedas' => 'decimal:2',
         ];
     }
 
@@ -33,5 +40,10 @@ class OrderItem extends Model
     public function menu(): BelongsTo
     {
         return $this->belongsTo(Menu::class);
+    }
+
+    public function toppings(): HasMany
+    {
+        return $this->hasMany(OrderItemTopping::class);
     }
 }

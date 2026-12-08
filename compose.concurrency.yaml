@@ -1,0 +1,80 @@
+# Use scripts/concurrency-test only. It creates a fresh UUID run ID,
+# passes a fixed project name, supplies a protected external credential file,
+# and masks the repository's dotenv files in the test runner.
+name: seblak-pesanan-concurrency-${CONCURRENCY_RUN_ID:?required}
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: seblak_pesanan_concurrency_test
+      MYSQL_USER: seblak_concurrency
+      MYSQL_PASSWORD: ${CONCURRENCY_MYSQL_PASSWORD:?required from a protected external env file}
+      MYSQL_ROOT_PASSWORD: ${CONCURRENCY_MYSQL_ROOT_PASSWORD:?required from a protected external env file}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - concurrency
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  test-runner:
+    build:
+      context: ./vendor/laravel/sail/runtimes/8.5
+      dockerfile: Dockerfile
+      args:
+        WWWGROUP: 1000
+    working_dir: /var/www/html
+    entrypoint: ["php"]
+    volumes:
+      - .:/var/www/html:ro
+      - type: bind
+        source: ${CONCURRENCY_EMPTY_ENV_FILE:?temporary empty env file required}
+        target: /var/www/html/.env
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CONCURRENCY_EMPTY_ENV_FILE:?temporary empty env file required}
+        target: /var/www/html/.env.testing
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      APP_ENV: testing
+      APP_DEBUG: "false"
+      APP_CONFIG_CACHE: ${CONCURRENCY_EMPTY_ENV_FILE:?required}.config-${CONCURRENCY_RUN_ID:?required}.php
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_DATABASE: seblak_pesanan_concurrency_test
+      DB_USERNAME: seblak_concurrency
+      DB_PASSWORD: ${CONCURRENCY_MYSQL_PASSWORD:?required from a protected external env file}
+      DB_URL: ""
+      DB_SOCKET: ""
+      DB_CHARSET: utf8mb4
+      DB_COLLATION: utf8mb4_unicode_ci
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      LOG_CHANNEL: stderr
+      VIEW_COMPILED_PATH: ${CONCURRENCY_EMPTY_ENV_FILE:?required}.views-${CONCURRENCY_RUN_ID:?required}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - concurrency
+
+networks:
+  concurrency:
+    internal: true
+
+volumes:
+  mysql-data:
+    driver: local

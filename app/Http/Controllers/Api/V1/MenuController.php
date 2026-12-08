@@ -13,7 +13,7 @@ class MenuController extends Controller
         path: '/api/v1/menu',
         operationId: 'daftarMenu',
         summary: 'Menampilkan daftar menu',
-        description: 'Menampilkan semua menu yang tersedia. Daftar dapat difilter berdasarkan kategori.',
+        description: 'Menampilkan seluruh menu dari database. Daftar dapat difilter berdasarkan kategori.',
         tags: ['Menu'],
         parameters: [
             new OA\Parameter(
@@ -22,7 +22,7 @@ class MenuController extends Controller
                 in: 'query',
                 required: false,
                 schema: new OA\Schema(type: 'string')
-            )
+            ),
         ],
         responses: [
             new OA\Response(
@@ -41,21 +41,20 @@ class MenuController extends Controller
                                     new OA\Property(property: 'harga', type: 'number', format: 'float'),
                                     new OA\Property(property: 'satuan', type: 'string'),
                                     new OA\Property(property: 'tersedia', type: 'boolean'),
-                                    new OA\Property(property: 'stok', type: 'integer')
+                                    new OA\Property(property: 'stok', type: 'integer'),
                                 ],
                                 type: 'object'
                             )
-                        )
+                        ),
                     ],
                     type: 'object'
                 )
-            )
+            ),
         ]
     )]
     public function index(Request $request)
     {
-        $query = Menu::query()
-            ->where('tersedia', true);
+        $query = Menu::query();
 
         if ($request->filled('kategori')) {
             $query->where('kategori', $request->kategori);
@@ -71,7 +70,15 @@ class MenuController extends Controller
                 'satuan',
                 'tersedia',
                 'stok',
-            ]);
+                'foto_path',
+            ])
+            ->map(function (Menu $menu): array {
+                $data = $menu->toArray();
+                $data['foto_url'] = $menu->foto_path ? url('/storage/'.ltrim($menu->foto_path, '/')) : null;
+                unset($data['foto_path']);
+
+                return $data;
+            });
 
         return response()->json([
             'data' => $menus,

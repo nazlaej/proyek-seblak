@@ -2,229 +2,248 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Exceptions\IdempotencyConflict;
 use App\Http\Controllers\Controller;
-use App\Events\OrderCreated;
 use App\Models\Menu;
 use App\Models\Order;
-use App\Models\OutboxMessage;
+use App\Models\OrderStatusHistory;
+use App\Models\Topping;
+use App\Services\CreateOrder;
+use App\Services\OrderOutbox;
 use App\Services\OrderPublisher;
+use App\Support\ApiProblem;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
-use Illuminate\Support\Str;
 
 class PesananController extends Controller
 {
-    // Menampilkan semua pesanan
     public function index()
     {
-        $pesanan = Order::with('items')
-            ->orderByDesc('id')
-            ->get();
-
         return response()->json([
-            'data' => $pesanan,
+            'data' => Order::with(['items.toppings', 'statusHistories', 'paymentHistories'])->orderByDesc('id')->get(),
         ], 200);
     }
 
-    // Membuat pesanan baru
-    public function store(Request $request, OrderPublisher $publisher)
+    public function store(Request $request, OrderPublisher $publisher, CreateOrder $createOrder, OrderOutbox $outbox)
     {
+        $namaPelanggan = $request->input('nama_pelanggan');
+        $metodePembayaran = $request->input('metode_pembayaran');
+        $items = $request->input('items');
+
+        if (is_string($namaPelanggan)) {
+            $namaPelanggan = trim($namaPelanggan);
+        }
+
+        if (is_string($metodePembayaran)) {
+            $metodePembayaran = trim($metodePembayaran);
+            $metodePembayaran = $metodePembayaran === '' ? null : $metodePembayaran;
+        }
+
+        if (is_array($items)) {
+            $items = array_map(static function (mixed $item): mixed {
+                if (is_array($item) && isset($item['kode_menu']) && is_string($item['kode_menu'])) {
+                    $item['kode_menu'] = trim($item['kode_menu']);
+                }
+
+                return $item;
+            }, $items);
+        }
+
+        $request->merge([
+            'nama_pelanggan' => $namaPelanggan,
+            'metode_pembayaran' => $metodePembayaran,
+            'level_pedas' => $request->input('level_pedas'),
+            'catatan_pesanan' => $request->input('catatan_pesanan'),
+            'items' => $items,
+        ]);
+
         $validated = $request->validate([
             'nama_pelanggan' => 'required|string|max:255',
             'metode_pembayaran' => 'nullable|string|max:50',
+            'level_pedas' => 'nullable|integer|between:0,5',
+            'catatan_pesanan' => 'nullable|string',
             'items' => 'required|array|min:1',
             'items.*.kode_menu' => 'required|string|exists:menus,kode',
             'items.*.jumlah' => 'required|integer|min:1',
+            'items.*.level_pedas' => 'nullable|integer|between:0,5',
+            'items.*.catatan' => 'nullable|string|max:1000',
+            'items.*.toppings' => 'sometimes|array',
+            'items.*.toppings.*.topping_id' => 'required|integer|distinct|exists:toppings,id',
+            'items.*.toppings.*.jumlah' => 'required|integer|min:1|max:20',
         ]);
 
-        $transaksi = DB::transaction(function () use ($validated) {
-            $itemsPesanan = [];
-            $totalHarga = 0;
-
-            foreach ($validated['items'] as $item) {
-                $menu = Menu::where('kode', $item['kode_menu'])
-                    ->where('tersedia', true)
-                    ->lockForUpdate()
-                    ->first();
-
-                if (!$menu) {
-                    throw ValidationException::withMessages([
-                        'items' => [
-                            'Menu dengan kode ' .
-                            $item['kode_menu'] .
-                            ' tidak tersedia.',
-                        ],
-                    ]);
-                }
-
-                $jumlah = (int) $item['jumlah'];
-
-                if ($menu->stok < $jumlah) {
-                    throw ValidationException::withMessages([
-                        'items' => [
-                            'Stok ' . $menu->nama_menu . ' tinggal ' .
-                            $menu->stok . ', tidak cukup untuk ' .
-                            $jumlah . '.',
-                        ],
-                    ]);
-                }
-
-                $menu->decrement('stok', $jumlah);
-
-                $harga = (float) $menu->harga;
-                $subtotal = $jumlah * $harga;
-
-                $itemsPesanan[] = [
-                    'menu_id' => $menu->id,
-                    'nama_menu' => $menu->nama_menu,
-                    'jumlah' => $jumlah,
-                    'harga_satuan' => $harga,
-                    'subtotal' => $subtotal,
-                ];
-
-                $totalHarga += $subtotal;
-            }
-
-            $pesanan = Order::create([
-                'nama_pelanggan' => $validated['nama_pelanggan'],
-                'nama_menu' => implode(
-                    ', ',
-                    array_column($itemsPesanan, 'nama_menu')
-                ),
-                'jumlah' => array_sum(
-                    array_column($itemsPesanan, 'jumlah')
-                ),
-                'harga' => $totalHarga,
-                'total_harga' => $totalHarga,
-                'metode_pembayaran' =>
-                    $validated['metode_pembayaran'] ?? null,
-                'status' => 'diterima',
+        $idempotencyKey = $request->header('Idempotency-Key');
+        if (! is_string($idempotencyKey) || ! preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i', $idempotencyKey)) {
+            throw ValidationException::withMessages([
+                'Idempotency-Key' => ['Header Idempotency-Key wajib berisi UUID yang valid.'],
             ]);
+        }
 
-            foreach ($itemsPesanan as $item) {
-                $pesanan->items()->create($item);
-            }
+        $canonicalPayload = [
+            'nama_pelanggan' => $validated['nama_pelanggan'],
+            'metode_pembayaran' => $validated['metode_pembayaran'] ?? null,
+            ...(isset($validated['level_pedas']) ? ['level_pedas' => (int) $validated['level_pedas']] : []),
+            ...(isset($validated['catatan_pesanan']) ? ['catatan_pesanan' => trim((string) $validated['catatan_pesanan'])] : []),
+            'items' => array_map(static fn (array $item): array => [
+                'kode_menu' => trim($item['kode_menu']),
+                'jumlah' => (int) $item['jumlah'],
+                'level_pedas' => (int) ($item['level_pedas'] ?? 0),
+                'catatan' => isset($item['catatan']) ? trim($item['catatan']) : null,
+                'toppings' => collect($item['toppings'] ?? [])->map(fn (array $topping): array => [
+                    'topping_id' => (int) $topping['topping_id'],
+                    'jumlah' => (int) $topping['jumlah'],
+                ])->sortBy('topping_id')->values()->all(),
+            ], $validated['items']),
+        ];
+        $payloadHash = hash('sha256', json_encode($canonicalPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 
-            $pesanan->load('items');
-            $event = new OrderCreated($pesanan->toArray());
-            $eventId = (string) Str::uuid();
-            $outboxMessage = OutboxMessage::create([
-                'event_id' => $eventId,
-                'event_name' => 'order.created',
-                'aggregate_type' => 'order',
-                'aggregate_id' => (string) $pesanan->id,
-                'payload' => [
-                    'event_id' => $eventId,
-                    'event' => 'order.created',
-                    'data' => $event->order,
-                    'occurred_at' => now()->toISOString(),
-                ],
+        try {
+            $result = $createOrder->handle($canonicalPayload, 'lokal', $outbox, $idempotencyKey, $payloadHash, [
+                'id' => $request->user()?->getAuthIdentifier(), 'name' => $request->user()?->name,
             ]);
+        } catch (IdempotencyConflict $exception) {
+            return ApiProblem::response(409, 'Konflik idempotensi', $exception->getMessage(), '/api/v1/pesanan');
+        }
 
-            return [
-                'order' => $pesanan,
-                'outbox' => $outboxMessage,
-            ];
-        });
-
-        $hasil = $transaksi['order'];
-        $publisher->publish($transaksi['outbox']);
-
-        return response()->json([
-            'message' => 'Pesanan berhasil dibuat.',
-            'data' => $hasil,
-        ], 201)->header(
-            'Location',
-            url('/api/v1/pesanan/' . $hasil->id)
-        );
-    }
-
-    // Menampilkan detail satu pesanan
-    public function show(string $nomor)
-    {
-        $pesanan = Order::with('items')->find($nomor);
-
-        if (!$pesanan) {
-            return response()->json([
-                'type'  => 'urn:seblak:problem:not-found',
-                'title' => 'Pesanan tidak ditemukan',
-                'status'=> 404,
-                'detail'=> 'Pesanan dengan nomor tersebut tidak ada.',
-                'instance'=> '/api/v1/pesanan/'.$nomor,
-            ], 404, ['Content-Type' => 'application/problem+json']);
+        if ($result['created'] && $result['outbox'] !== null) {
+            $publisher->publish($result['outbox']);
         }
 
         return response()->json([
-            'data' => $pesanan,
-        ], 200);
+            'message' => $result['created'] ? 'Pesanan berhasil dibuat.' : 'Request duplikat; pesanan yang sama dikembalikan.',
+            'data' => $result['order'],
+        ], $result['created'] ? 201 : 200)->header('Location', url('/api/v1/pesanan/'.$result['order']->id));
     }
 
-    // Mengubah status pesanan
-    public function ubahStatus(Request $request, string $nomor)
+    public function show(string $nomor)
+    {
+        $pesanan = Order::with(['items.toppings', 'statusHistories', 'paymentHistories'])->find($nomor);
+        if (! $pesanan) {
+            return ApiProblem::response(
+                404,
+                'Pesanan tidak ditemukan',
+                'Pesanan dengan nomor tersebut tidak ada.',
+                '/api/v1/pesanan/'.$nomor,
+            );
+        }
+
+        // Alasan pembatalan adalah catatan internal; jangan sertakan di detail pelanggan publik.
+        $pesanan->makeHidden(['alasan_pembatalan']);
+
+        return response()->json(['data' => $pesanan], 200);
+    }
+
+    public function ubahStatus(Request $request, OrderPublisher $publisher, OrderOutbox $outbox, string $nomor)
     {
         $validated = $request->validate([
             'status' => 'required|string|in:dimasak,siap,selesai,dibatalkan',
+            'alasan_pembatalan' => 'required_if:status,dibatalkan|nullable|string|prohibited_unless:status,dibatalkan',
         ]);
-
-        $pesanan = Order::find($nomor);
-
-        if (!$pesanan) {
-            return response()->json([
-                'type'  => 'urn:seblak:problem:not-found',
-                'title' => 'Pesanan tidak ditemukan',
-                'status'=> 404,
-                'detail'=> 'Pesanan dengan nomor tersebut tidak ada.',
-                'instance'=> '/api/v1/pesanan/'.$nomor,
-            ], 404, ['Content-Type' => 'application/problem+json']);
-        }
-
-        $statusSekarang = $pesanan->status;
         $statusBaru = $validated['status'];
+        $alasanPembatalan = $statusBaru === 'dibatalkan' ? $validated['alasan_pembatalan'] : null;
 
-        $alurStatus = [
-            'diterima' => ['dimasak', 'dibatalkan'],
-            'dimasak' => ['siap'],
-            'siap' => ['selesai'],
-            'selesai' => [],
-            'dibatalkan' => [],
-        ];
+        // Pemeriksaan status, penguncian, pemulihan stok, dan perubahan status atomik.
+        $actor = $request->user();
+        $hasil = DB::transaction(function () use ($nomor, $statusBaru, $alasanPembatalan, $outbox, $actor) {
+            $pesanan = Order::whereKey($nomor)->lockForUpdate()->first();
+            if (! $pesanan) {
+                return ['problem' => [
+                    'status' => 404,
+                    'title' => 'Pesanan tidak ditemukan',
+                    'detail' => 'Pesanan dengan nomor tersebut tidak ada.',
+                    'instance' => '/api/v1/pesanan/'.$nomor.'/perubahan-status',
+                    'extensions' => [],
+                ]];
+            }
 
-        if (!in_array(
-            $statusBaru,
-            $alurStatus[$statusSekarang] ?? [],
-            true
-        )) {
-            return response()->json([
-                'type'  => 'urn:seblak:problem:conflict',
-                'title' => 'Perubahan status tidak diperbolehkan',
-                'status'=> 409,
-                'detail'=> 'Status tidak dapat diubah dari kondisi saat ini.',
-                'instance'=> '/api/v1/pesanan/'.$nomor.'/perubahan-status',
-            ], 409, ['Content-Type' => 'application/problem+json']);
-        }
+            $statusSekarang = $pesanan->status;
+            $alurStatus = ['menunggu' => ['dibatalkan'], 'diterima' => ['dibatalkan'], 'siap' => ['selesai']];
 
-        // Jika dibatalkan: kembalikan stok ke semua menu yang dipesan
-        if ($statusBaru === 'dibatalkan') {
-            DB::transaction(function () use ($pesanan) {
-                foreach ($pesanan->items as $item) {
-                    $menu = Menu::where('id', $item->menu_id)
-                        ->lockForUpdate()
-                        ->first();
+            if (! in_array($statusBaru, $alurStatus[$statusSekarang] ?? [], true)) {
+                $detail = $statusBaru === 'dibatalkan' && in_array($statusSekarang, ['dimasak', 'siap', 'selesai'], true)
+                    ? 'Pesanan sudah mulai dimasak dan tidak dapat dibatalkan.'
+                    : 'Status tidak dapat diubah dari '.$statusSekarang.' menjadi '.$statusBaru.'.';
+
+                return ['problem' => [
+                    'status' => 409,
+                    'title' => 'Perubahan status tidak diperbolehkan',
+                    'detail' => $detail,
+                    'instance' => '/api/v1/pesanan/'.$nomor.'/perubahan-status',
+                    'extensions' => [
+                        'status_sekarang' => $statusSekarang,
+                        'status_diminta' => $statusBaru,
+                    ],
+                ]];
+            }
+
+            if ($statusBaru === 'dibatalkan') {
+                $pesanan->load('items');
+                $jumlahPerMenu = $pesanan->items
+                    ->groupBy('menu_id')
+                    ->map(fn ($items) => $items->sum('jumlah'))
+                    ->sortKeys();
+
+                foreach ($jumlahPerMenu as $menuId => $jumlah) {
+                    $menu = Menu::whereKey($menuId)->lockForUpdate()->first();
                     if ($menu) {
-                        $menu->increment('stok', $item->jumlah);
+                        $menu->increment('stok', (int) $jumlah);
                     }
                 }
-            });
+
+                $pesanan->load('items.toppings');
+                foreach ($pesanan->items as $item) {
+                    foreach ($item->toppings->where('stok_dikurangi', true) as $pilihan) {
+                        $topping = Topping::query()->whereKey($pilihan->topping_id)->lockForUpdate()->first();
+                        if ($topping !== null) {
+                            $topping->increment('stok', $pilihan->jumlah * $item->jumlah);
+                        }
+                    }
+                }
+            }
+
+            $statusSebelumnya = $pesanan->status;
+            $pesanan->update([
+                'status' => $statusBaru,
+                'alasan_pembatalan' => $alasanPembatalan,
+            ]);
+            $pesanan->refresh()->load('items');
+
+            return [
+                'order' => $pesanan,
+                'history' => OrderStatusHistory::query()->create([
+                    'order_id' => $pesanan->id,
+                    'status_sebelum' => $statusSebelumnya,
+                    'status_sesudah' => $statusBaru,
+                    'aktor_layanan' => 'kasir',
+                    'aktor_id' => (string) $actor?->getAuthIdentifier(),
+                    'aktor_nama' => $actor?->name,
+                    'alasan' => $alasanPembatalan,
+                    'terjadi_pada' => now(),
+                ]),
+                'outbox' => $outbox->recordStatusChanged($pesanan, $statusSebelumnya, [
+                    'service' => 'kasir', 'id' => $actor?->getAuthIdentifier(), 'name' => $actor?->name,
+                ]),
+            ];
+        });
+
+        if (isset($hasil['problem'])) {
+            $problem = $hasil['problem'];
+
+            return ApiProblem::response(
+                $problem['status'],
+                $problem['title'],
+                $problem['detail'],
+                $problem['instance'],
+                $problem['extensions'],
+            );
         }
 
-        $pesanan->update([
-            'status' => $statusBaru,
-        ]);
+        $publisher->publish($hasil['outbox']);
 
         return response()->json([
             'message' => 'Status pesanan berhasil diperbarui.',
-            'data' => $pesanan->fresh()->load('items'),
+            'data' => $hasil['order'],
         ], 200);
     }
 }

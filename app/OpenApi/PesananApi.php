@@ -14,6 +14,16 @@ class PesananApi
         operationId: 'buatPesanan',
         summary: 'Membuat pesanan baru',
         tags: ['Pesanan'],
+        security: [['bearerAuth' => []]],
+        parameters: [
+            new OA\Parameter(
+                name: 'Idempotency-Key',
+                in: 'header',
+                required: true,
+                description: 'UUID tetap untuk satu checkout; gunakan kembali saat retry.',
+                schema: new OA\Schema(type: 'string', format: 'uuid')
+            ),
+        ],
         requestBody: new OA\RequestBody(
             required: true,
             content: new OA\JsonContent(
@@ -44,29 +54,43 @@ class PesananApi
                                     property: 'jumlah',
                                     type: 'integer',
                                     example: 2
-                                )
+                                ),
                             ],
                             type: 'object'
                         )
-                    )
+                    ),
                 ],
                 type: 'object'
             )
         ),
         responses: [
             new OA\Response(
+                response: 200,
+                description: 'Request duplikat dengan key dan payload yang sama; pesanan sebelumnya dikembalikan'
+            ),
+            new OA\Response(
                 response: 201,
                 description: 'Pesanan berhasil dibuat'
             ),
             new OA\Response(
+                response: 409,
+                description: 'Idempotency-Key sudah digunakan dengan payload berbeda'
+            ),
+            new OA\Response(
+                response: 401,
+                description: 'Token kasir tidak tersedia atau tidak valid'
+            ),
+            new OA\Response(
+                response: 403,
+                description: 'Token tidak memiliki kemampuan kasir'
+            ),
+            new OA\Response(
                 response: 422,
                 description: 'Data pesanan tidak valid'
-            )
+            ),
         ]
     )]
-    public function buatPesanan(): void
-    {
-    }
+    public function buatPesanan(): void {}
 
     #[OA\Get(
         path: '/api/v1/pesanan',
@@ -77,12 +101,10 @@ class PesananApi
             new OA\Response(
                 response: 200,
                 description: 'Daftar pesanan berhasil ditampilkan'
-            )
+            ),
         ]
     )]
-    public function daftarPesanan(): void
-    {
-    }
+    public function daftarPesanan(): void {}
 
     #[OA\Get(
         path: '/api/v1/pesanan/{nomor}',
@@ -96,7 +118,7 @@ class PesananApi
                 required: true,
                 description: 'ID pesanan',
                 schema: new OA\Schema(type: 'integer')
-            )
+            ),
         ],
         responses: [
             new OA\Response(
@@ -106,12 +128,10 @@ class PesananApi
             new OA\Response(
                 response: 404,
                 description: 'Pesanan tidak ditemukan'
-            )
+            ),
         ]
     )]
-    public function detailPesanan(): void
-    {
-    }
+    public function detailPesanan(): void {}
 
     #[OA\Post(
         path: '/api/v1/pesanan/{nomor}/perubahan-status',
@@ -125,7 +145,7 @@ class PesananApi
                 required: true,
                 description: 'ID pesanan',
                 schema: new OA\Schema(type: 'integer')
-            )
+            ),
         ],
         requestBody: new OA\RequestBody(
             required: true,
@@ -139,10 +159,10 @@ class PesananApi
                             'dimasak',
                             'siap',
                             'selesai',
-                            'dibatalkan'
+                            'dibatalkan',
                         ],
                         example: 'dimasak'
-                    )
+                    ),
                 ],
                 type: 'object'
             )
@@ -163,10 +183,8 @@ class PesananApi
             new OA\Response(
                 response: 422,
                 description: 'Data status tidak valid'
-            )
+            ),
         ]
     )]
-    public function ubahStatusPesanan(): void
-    {
-    }
+    public function ubahStatusPesanan(): void {}
 }

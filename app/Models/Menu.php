@@ -10,11 +10,13 @@ class Menu extends Model
     protected $fillable = [
         'kode',
         'nama_menu',
+        'deskripsi',
         'kategori',
         'harga',
         'satuan',
         'tersedia',
         'stok',
+        'foto_path',
     ];
 
     protected function casts(): array
