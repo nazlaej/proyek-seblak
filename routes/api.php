@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\MenuController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\V1\ExternalOrderController;
+use App\Http\Controllers\Api\V1\WhatsAppWebhookController;
 use App\Http\Controllers\Api\V1\KasirAuthController;
 use App\Http\Controllers\Api\V1\MenuController as V1MenuController;
 use App\Http\Controllers\Api\V1\MenuManagementController;
@@ -52,6 +53,9 @@ Route::prefix('v1')->group(function () {
         ->middleware(['auth:sanctum', 'active', 'abilities:kasir']);
     Route::post('/pesanan/eksternal', [ExternalOrderController::class, 'store'])
         ->middleware(['throttle:60,1', VerifyExternalOrderSignature::class]);
+    // Webhook resmi WhatsApp (Meta): verifikasi challenge + pesan masuk bertanda tangan.
+    Route::get('/webhook/whatsapp', [WhatsAppWebhookController::class, 'verify']);
+    Route::post('/webhook/whatsapp', [WhatsAppWebhookController::class, 'receive'])->middleware('throttle:120,1');
     Route::get('/pesanan', [PesananController::class, 'index'])
         ->middleware(['auth:sanctum', 'active', 'abilities:kasir']);
     Route::get('/pesanan/{nomor}', [PesananController::class, 'show'])
