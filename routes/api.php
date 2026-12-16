@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\PaymentReviewController;
 use App\Http\Controllers\Api\V1\PemilikAccountController;
 use App\Http\Controllers\Api\V1\PesananController;
 use App\Http\Controllers\Api\V1\ToppingController;
+use App\Http\Controllers\Api\V1\TwilioWhatsAppController;
 use App\Http\Middleware\VerifyExternalOrderSignature;
 use Illuminate\Support\Facades\Route;
 
@@ -56,6 +57,8 @@ Route::prefix('v1')->group(function () {
     // Webhook resmi WhatsApp (Meta): verifikasi challenge + pesan masuk bertanda tangan.
     Route::get('/webhook/whatsapp', [WhatsAppWebhookController::class, 'verify']);
     Route::post('/webhook/whatsapp', [WhatsAppWebhookController::class, 'receive'])->middleware('throttle:120,1');
+    // Webhook WhatsApp via Twilio Sandbox: pesan form-encoded bertanda tangan X-Twilio-Signature.
+    Route::post('/webhook/twilio', [TwilioWhatsAppController::class, 'receive'])->middleware('throttle:120,1');
     Route::get('/pesanan', [PesananController::class, 'index'])
         ->middleware(['auth:sanctum', 'active', 'abilities:kasir']);
     Route::get('/pesanan/{nomor}', [PesananController::class, 'show'])

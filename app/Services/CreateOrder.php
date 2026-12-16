@@ -124,7 +124,7 @@ class CreateOrder
                         'level_pedas' => $levelPedas,
                         'biaya_pedas' => $biayaPedas,
                         'catatan' => array_key_exists('catatan_pesanan', $validated) ? null : (trim((string) ($item['catatan'] ?? '')) ?: null),
-                        'foto_menu_url' => $menu->foto_path ? url('/storage/'.ltrim($menu->foto_path, '/')) : null,
+                        'foto_menu_url' => $menu->foto_path ? asset('storage/'.ltrim($menu->foto_path, '/')) : null,
                         'toppings' => $snapshotToppings,
                     ];
                     $totalHarga += $subtotal;

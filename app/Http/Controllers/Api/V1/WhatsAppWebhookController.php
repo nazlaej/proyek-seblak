@@ -8,6 +8,7 @@ use App\Models\Menu;
 use App\Services\CreateOrder;
 use App\Services\OrderOutbox;
 use App\Services\OrderPublisher;
+use App\Services\OrderTextParser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -30,8 +31,8 @@ class WhatsAppWebhookController extends Controller
         return response()->json(['message' => 'Verifikasi webhook gagal.'], 403);
     }
 
-    /** Terima pesan WhatsApp (payload resmi Meta). */
-    public function receive(Request $request, CreateOrder $createOrder, OrderOutbox $outbox, OrderPublisher $publisher): JsonResponse
+    /** Terima pesan WhatsApp (payload resmi Meta): order katalog atau teks "2 Nama Menu". */
+    public function receive(Request $request, CreateOrder $createOrder, OrderOutbox $outbox, OrderPublisher $publisher, OrderTextParser $parser): JsonResponse
     {
         $secret = (string) config('whatsapp.app_secret');
         $signature = strtolower((string) $request->header('X-Hub-Signature-256', ''));
@@ -50,7 +51,7 @@ class WhatsAppWebhookController extends Controller
                 $nama = (string) (data_get($value, 'contacts.0.profile.name') ?? 'Pelanggan WhatsApp');
 
                 foreach ((array) data_get($value, 'messages', []) as $message) {
-                    $outcome = $this->handleMessage((array) $message, $nama, $createOrder, $outbox, $publisher);
+                    $outcome = $this->handleMessage((array) $message, $nama, $createOrder, $outbox, $publisher, $parser);
                     $summary[$outcome] = ($summary[$outcome] ?? 0) + 1;
                 }
             }
@@ -65,34 +66,18 @@ class WhatsAppWebhookController extends Controller
     /**
      * @return 'created'|'duplicate'|'ignored'|'conflict'
      */
-    private function handleMessage(array $message, string $nama, CreateOrder $createOrder, OrderOutbox $outbox, OrderPublisher $publisher): string
+    private function handleMessage(array $message, string $nama, CreateOrder $createOrder, OrderOutbox $outbox, OrderPublisher $publisher, OrderTextParser $parser): string
     {
-        if (($message['type'] ?? null) !== 'order') {
-            return 'ignored';
-        }
-
         $messageId = $message['id'] ?? null;
         if (! is_string($messageId) || $messageId === '') {
             return 'ignored';
         }
 
-        $items = [];
-        foreach ((array) data_get($message, 'order.product_items', []) as $product) {
-            $kode = $product['product_retailer_id'] ?? null;
-            $jumlah = (int) ($product['quantity'] ?? 0);
-            if (! is_string($kode) || $jumlah < 1) {
-                continue;
-            }
-
-            $menu = Menu::query()->where('kode', $kode)->first();
-            if ($menu === null) {
-                Log::warning('Menu WhatsApp tidak dikenal', ['retailer_id' => $kode, 'message_id' => $messageId]);
-
-                return 'ignored';
-            }
-
-            $items[] = ['kode_menu' => $menu->kode, 'jumlah' => $jumlah];
-        }
+        $items = match ($message['type'] ?? null) {
+            'order' => $this->orderItems($message, $messageId),
+            'text' => $parser->parse((string) data_get($message, 'text.body', '')),
+            default => [],
+        };
 
         if ($items === []) {
             return 'ignored';
@@ -112,5 +97,31 @@ class WhatsAppWebhookController extends Controller
         }
 
         return $result['created'] ? 'created' : 'duplicate';
+    }
+
+    /**
+     * @return array<int, array{kode_menu: string, jumlah: int}>
+     */
+    private function orderItems(array $message, string $messageId): array
+    {
+        $items = [];
+        foreach ((array) data_get($message, 'order.product_items', []) as $product) {
+            $kode = $product['product_retailer_id'] ?? null;
+            $jumlah = (int) ($product['quantity'] ?? 0);
+            if (! is_string($kode) || $jumlah < 1) {
+                continue;
+            }
+
+            $menu = Menu::query()->where('kode', $kode)->first();
+            if ($menu === null) {
+                Log::warning('Menu WhatsApp tidak dikenal', ['retailer_id' => $kode, 'message_id' => $messageId]);
+
+                return [];
+            }
+
+            $items[] = ['kode_menu' => $menu->kode, 'jumlah' => $jumlah];
+        }
+
+        return $items;
     }
 }

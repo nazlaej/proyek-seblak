@@ -76,6 +76,32 @@ class WhatsAppWebhookTest extends TestCase
         ], $body);
     }
 
+    /** @return array<string, mixed> */
+    private function payloadText(string $body, string $wamid = 'wamid.TEXT1'): array
+    {
+        return [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => '123',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'messaging_product' => 'whatsapp',
+                        'metadata' => ['display_phone_number' => '15550001111', 'phone_number_id' => '1555'],
+                        'contacts' => [['profile' => ['name' => 'PAK RIZKI'], 'wa_id' => '62812']],
+                        'messages' => [[
+                            'from' => '62812',
+                            'id' => $wamid,
+                            'timestamp' => '1734000000',
+                            'type' => 'text',
+                            'text' => ['body' => $body],
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+    }
+
     public function test_verification_challenge_is_returned_with_correct_token(): void
     {
         $this->get('/api/v1/webhook/whatsapp?hub_mode=subscribe&hub_verify_token=verify-me&hub_challenge=12345')
@@ -120,5 +146,23 @@ class WhatsAppWebhookTest extends TestCase
     {
         $this->kirim($this->payload('wamid.X', 'TIDAK-ADA'))->assertOk();
         $this->assertDatabaseCount('orders', 0);
+    }
+
+    public function test_text_message_with_menu_name_creates_order(): void
+    {
+        $this->kirim($this->payloadText('2 Milo Es'))->assertOk();
+
+        $order = Order::query()->where('sumber_pesanan', 'whatsapp')->firstOrFail();
+        $this->assertSame('QRIS', $order->metode_pembayaran);
+        $this->assertSame('menunggu_konfirmasi_admin', $order->status_pembayaran);
+        $this->assertSame(8, Menu::query()->where('kode', 'MIN009')->value('stok'));
+    }
+
+    public function test_text_message_with_unknown_menu_is_ignored(): void
+    {
+        $this->kirim($this->payloadText('2 Es Teh Ajaib'))->assertOk();
+
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertSame(10, Menu::query()->where('kode', 'MIN009')->value('stok'));
     }
 }
